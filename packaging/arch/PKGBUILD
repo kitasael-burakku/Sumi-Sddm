@@ -27,6 +27,7 @@ check() {
   [ "$(tr -d '[:space:]' < VERSION)" = "$pkgver" ] || { echo "pkgver ≠ VERSION"; return 1; }
   python3 -B -m unittest discover -s tests/py -p 'test_helper.py'
   python3 -B -m unittest discover -s tests/py -p 'test_packaging.py'
+  python3 -B -m unittest discover -s tests/py -p 'test_completions.py'
   python3 -B -m unittest discover -s tests/py -p 'test_wallpaper.py'
   QT_QPA_PLATFORM=offscreen python3 -B -m unittest discover -s tests/py -p 'test_editor_backend.py'
 }
@@ -66,6 +67,9 @@ package_sumi-sddm() {
   install -d "$pkgdir/usr/lib/sumi-sddm/theme"
   ln -s ../../../share/sddm/themes/sumi "$pkgdir/usr/lib/sumi-sddm/theme/sumi"
   install -Dm0755 "$src/packaging/arch/sumi-sddm.sh" "$pkgdir/usr/bin/sumi-sddm"
+  install -Dm0644 "$src/packaging/completions/sumi-sddm.fish" "$pkgdir/usr/share/fish/vendor_completions.d/sumi-sddm.fish"
+  install -Dm0644 "$src/packaging/completions/sumi-sddm" "$pkgdir/usr/share/bash-completion/completions/sumi-sddm"
+  install -Dm0644 "$src/packaging/completions/_sumi-sddm" "$pkgdir/usr/share/zsh/site-functions/_sumi-sddm"
 
   install -Dm0644 "$src/system/org.sumi.sddm.helper.policy" \
     "$pkgdir/usr/share/polkit-1/actions/org.sumi.sddm.helper.policy"

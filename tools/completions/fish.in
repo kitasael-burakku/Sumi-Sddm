@@ -1,0 +1,82 @@
+function __sumi_sddm_at --argument-names target mode
+    set -e argv[1..2]
+    set -l words (commandline -opc)
+    set -e words[1]
+    set -l context
+    set -l used
+    set -l pending
+    set -l stop
+    set -l positional_seen
+
+    for word in $words
+        if set -q pending[1]
+            set -e pending[1]
+        else if not set -q stop[1]; and test "$word" = --
+            set stop yes
+        else if not set -q stop[1]; and string match -qr -- '^-.+' "$word"
+            set -l option (string split -m 1 -- '=' "$word")[1]
+            set -a used "$option"
+            if test "$option" = "$word"
+                switch "$context/$option"
+@VALUE_OPTIONS@
+                end
+            end
+        else
+            set -l next
+            if not set -q stop[1]
+                switch "$context/$word"
+@TRANSITIONS@
+                end
+            end
+            if set -q next[1]
+                set context "$next"
+                set -e used
+            else
+                switch "$context"
+                    case @PARENTS@
+                        return 1
+                end
+                set positional_seen yes
+            end
+        end
+    end
+
+    test "$context" = "$target"; or return 1
+    switch "$mode"
+        case option option-repeat
+            not set -q stop[1]; or return 1
+            # A value completion must stay active immediately after its own option.
+            if set -q pending[1]
+                contains -- "$pending" $argv
+                return
+            end
+            test "$mode" = option-repeat; and return 0
+            for option in $argv
+                contains -- "$option" $used; and return 1
+            end
+        case command
+            not set -q stop[1]; or return 1
+        case first
+            not set -q pending[1]; and not set -q positional_seen[1]; or return 1
+        case repeat
+            not set -q pending[1]; or return 1
+    end
+    return 0
+end
+
+function __sumi_sddm_pairs
+    if string match -q -- '*=*' (commandline -ct)
+        printf '%s\n' @PAIRS@
+    else
+        printf '%s\n' @ASSIGNMENTS@
+    end
+end
+
+function __sumi_sddm_option_path
+    # Complete only the value, including when the whole path is quoted after '='.
+    set -l value (commandline -ct | string replace -r -- '^--[^=]*=' '')
+    __fish_complete_path "$value"
+end
+
+complete -c sumi-sddm -f
+@COMPLETIONS@

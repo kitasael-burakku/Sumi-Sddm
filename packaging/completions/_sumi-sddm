@@ -1,0 +1,361 @@
+#compdef sumi-sddm
+# Generado por tools/sumi-sddm gen desde argparse y el esquema. No editar a mano.
+
+_sumi_sddm_pairs() {
+    if [[ $PREFIX == *=* ]]; then
+        compadd -- backgroundFill=crop backgroundFill=fit backgroundFill=stretch notchStartExpanded=true notchStartExpanded=false clockPosition=center clockPosition=top-left clockPosition=top-right clockPosition=bottom-left clockPosition=bottom-right clockFormat=24h clockFormat=12h clockSeconds=true clockSeconds=false clockWeight=thin clockWeight=light clockWeight=regular clockWeight=medium userStrip=always userStrip=auto userStrip=never userNames=true userNames=false manualUser=auto manualUser=always manualUser=never showShutdown=true showShutdown=false showRestart=true showRestart=false showSuspend=true showSuspend=false animations=true animations=false multiMonitor=all multiMonitor=primary
+    else
+        compadd -S '' -- background= backgroundFill= blurRadius= dimOpacity= backgroundColor= accentColor= textColor= errorColor= notchColor= fieldColor= fontFamily= uiScale= fontScale= notchCompactWidth= notchCompactHeight= notchExpandedWidth= notchRadius= notchShoulder= notchStartExpanded= notchIdleCollapse= clockPosition= clockFormat= clockSeconds= clockScale= clockWeight= clockOffsetX= clockOffsetY= dateFormat= userStrip= avatarSize= userNames= userInactiveOpacity= userStripMargin= manualUser= showShutdown= showRestart= showSuspend= animations= animationSpeed= multiMonitor= authTimeout=
+    fi
+}
+
+_sumi_sddm() {
+    local curcontext="$curcontext" context state state_descr line
+    typeset -A opt_args
+    local -a commands=('version:muestra la versión y el tipo de instalación' 'config:consulta y edita los ajustes de usuario' 'wallpaper:gestiona el fondo de la pantalla de inicio' 'avatar:tu avatar en la pantalla de inicio (AccountsService)' 'system:tema instalado en el sistema (helper con pkexec)' 'install:instala una copia de usuario o consulta su estado' 'uninstall:retira la copia de usuario' 'preview:crea una captura de la vista previa' 'try:abre una ventana de prueba del greeter')
+    _arguments -C -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '1:comando:->command' \
+        '*::argumentos:->subcommand' && return 0
+    case $state in
+        command) _describe 'comando' commands ;;
+        subcommand)
+            case $line[1] in
+                version) _sumi_sddm_version ;;
+                config) _sumi_sddm_config ;;
+                wallpaper) _sumi_sddm_wallpaper ;;
+                avatar) _sumi_sddm_avatar ;;
+                system) _sumi_sddm_system ;;
+                install) _sumi_sddm_install ;;
+                uninstall) _sumi_sddm_uninstall ;;
+                preview) _sumi_sddm_preview ;;
+                try) _sumi_sddm_try ;;
+            esac ;;
+    esac
+}
+
+_sumi_sddm_version() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_config() {
+    local curcontext="$curcontext" context state state_descr line
+    typeset -A opt_args
+    local -a commands=('path:ruta de la configuración' 'schema:esquema de ajustes' 'show:ajustes efectivos' 'fonts:fuentes instaladas' 'get:consulta el valor de un ajuste' 'set:guarda valores de configuración' 'unset:recupera los valores por defecto de las claves indicadas' 'edit:abre $EDITOR con todas las claves; valida antes de guardar (sin --json)' 'validate:valida un archivo de configuración' 'reset:vuelve a los valores por defecto' 'restore:recupera la copia anterior')
+    _arguments -C -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '1:comando:->command' \
+        '*::argumentos:->subcommand' && return 0
+    case $state in
+        command) _describe 'comando' commands ;;
+        subcommand)
+            case $line[1] in
+                path) _sumi_sddm_config_path ;;
+                schema) _sumi_sddm_config_schema ;;
+                show) _sumi_sddm_config_show ;;
+                fonts) _sumi_sddm_config_fonts ;;
+                get) _sumi_sddm_config_get ;;
+                set) _sumi_sddm_config_set ;;
+                unset) _sumi_sddm_config_unset ;;
+                edit) _sumi_sddm_config_edit ;;
+                validate) _sumi_sddm_config_validate ;;
+                reset) _sumi_sddm_config_reset ;;
+                restore) _sumi_sddm_config_restore ;;
+            esac ;;
+    esac
+}
+
+_sumi_sddm_config_path() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_config_schema() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_config_show() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_config_fonts() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_config_get() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]' \
+        '1:key:(background backgroundFill blurRadius dimOpacity backgroundColor accentColor textColor errorColor notchColor fieldColor fontFamily uiScale fontScale notchCompactWidth notchCompactHeight notchExpandedWidth notchRadius notchShoulder notchStartExpanded notchIdleCollapse clockPosition clockFormat clockSeconds clockScale clockWeight clockOffsetX clockOffsetY dateFormat userStrip avatarSize userNames userInactiveOpacity userStripMargin manualUser showShutdown showRestart showSuspend animations animationSpeed multiMonitor authTimeout)'
+}
+
+_sumi_sddm_config_set() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]' \
+        '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:' \
+        '*:CLAVE=VALOR:_sumi_sddm_pairs'
+}
+
+_sumi_sddm_config_unset() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]' \
+        '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:' \
+        '*:keys:(background backgroundFill blurRadius dimOpacity backgroundColor accentColor textColor errorColor notchColor fieldColor fontFamily uiScale fontScale notchCompactWidth notchCompactHeight notchExpandedWidth notchRadius notchShoulder notchStartExpanded notchIdleCollapse clockPosition clockFormat clockSeconds clockScale clockWeight clockOffsetX clockOffsetY dateFormat userStrip avatarSize userNames userInactiveOpacity userStripMargin manualUser showShutdown showRestart showSuspend animations animationSpeed multiMonitor authTimeout)'
+}
+
+_sumi_sddm_config_edit() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]'
+}
+
+_sumi_sddm_config_validate() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]' \
+        1::file:_files
+}
+
+_sumi_sddm_config_reset() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]' \
+        '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:'
+}
+
+_sumi_sddm_config_restore() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]' \
+        '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:'
+}
+
+_sumi_sddm_wallpaper() {
+    local curcontext="$curcontext" context state state_descr line
+    typeset -A opt_args
+    local -a commands=('set:importa un fondo' 'clear:retira el fondo de usuario' 'info:consulta el fondo de usuario')
+    _arguments -C -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '1:comando:->command' \
+        '*::argumentos:->subcommand' && return 0
+    case $state in
+        command) _describe 'comando' commands ;;
+        subcommand)
+            case $line[1] in
+                set) _sumi_sddm_wallpaper_set ;;
+                clear) _sumi_sddm_wallpaper_clear ;;
+                info) _sumi_sddm_wallpaper_info ;;
+            esac ;;
+    esac
+}
+
+_sumi_sddm_wallpaper_set() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]' \
+        '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:' \
+        1:file:_files
+}
+
+_sumi_sddm_wallpaper_clear() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]' \
+        '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:'
+}
+
+_sumi_sddm_wallpaper_info() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_avatar() {
+    local curcontext="$curcontext" context state state_descr line
+    typeset -A opt_args
+    local -a commands=('set:recorta y guarda una imagen de avatar' 'info:consulta el avatar' 'clear:retira el avatar')
+    _arguments -C -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '1:comando:->command' \
+        '*::argumentos:->subcommand' && return 0
+    case $state in
+        command) _describe 'comando' commands ;;
+        subcommand)
+            case $line[1] in
+                set) _sumi_sddm_avatar_set ;;
+                info) _sumi_sddm_avatar_info ;;
+                clear) _sumi_sddm_avatar_clear ;;
+            esac ;;
+    esac
+}
+
+_sumi_sddm_avatar_set() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]' \
+        1:file:_files
+}
+
+_sumi_sddm_avatar_info() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_avatar_clear() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_system() {
+    local curcontext="$curcontext" context state state_descr line
+    typeset -A opt_args
+    local -a commands=('status:consulta el estado de SDDM y del tema' 'probe:prueba la configuración' 'apply:aplica los ajustes al tema instalado' 'reset:retira los ajustes aplicados' 'rollback:recupera los ajustes aplicados anteriormente' 'activate:activa el tema Sumi' 'log:qué pasó en la pantalla de inicio (journal, sin root)' 'deactivate:vuelve a otro tema de SDDM')
+    _arguments -C -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '1:comando:->command' \
+        '*::argumentos:->subcommand' && return 0
+    case $state in
+        command) _describe 'comando' commands ;;
+        subcommand)
+            case $line[1] in
+                status) _sumi_sddm_system_status ;;
+                probe) _sumi_sddm_system_probe ;;
+                apply) _sumi_sddm_system_apply ;;
+                reset) _sumi_sddm_system_reset ;;
+                rollback) _sumi_sddm_system_rollback ;;
+                activate) _sumi_sddm_system_activate ;;
+                log) _sumi_sddm_system_log ;;
+                deactivate) _sumi_sddm_system_deactivate ;;
+            esac ;;
+    esac
+}
+
+_sumi_sddm_system_status() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_system_probe() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_system_apply() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_system_reset() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_system_rollback() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_system_activate() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_system_log() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--boot=[0 = este arranque, -1 = el anterior…]:boot:' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_system_deactivate() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--json[respuesta JSON]' \
+        1::theme:
+}
+
+_sumi_sddm_install() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '(--status)--user[copia a ~/.local/share/sumi-sddm y lanzador en ~/.local/bin]' \
+        '(--user)--status[consulta el estado de la instalación de usuario]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_uninstall() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--user[retira la instalación de usuario]' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_preview() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--out=[ruta del PNG de salida]:out:_files' \
+        '--scenario=[escenario de la vista previa]:scenario:(compact expanded typing caps authenticating failed info sessions confirm manual other nopass single many nosessions secondary)' \
+        '--size=[resolución AnchoxAlto]:size:' \
+        '--backend=[auto\: OpenGL y, si no hay contexto gráfico, software]:backend:(auto software opengl)' \
+        '--json[respuesta JSON]'
+}
+
+_sumi_sddm_try() {
+    _arguments -S \
+        '(--help)-h[show this help message and exit]' \
+        '(-h)--help[show this help message and exit]' \
+        '--yes[confirma la apertura de la ventana]'
+}
+
+_sumi_sddm "$@"

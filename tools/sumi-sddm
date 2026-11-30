@@ -36,7 +36,7 @@ Vista previa:
   try --yes                         abre el greeter real en una VENTANA (--test-mode; toma el teclado)
 
 Desarrollo:
-  gen [--check]                     regenera schema.js, theme.conf y docs/CONFIG.md desde el esquema
+  gen [--check]                     regenera esquema, documentación y completions
   lint | test | render | smoke | check   (sólo en el repositorio)
 """
 from __future__ import annotations
@@ -1092,7 +1092,7 @@ DEV_COMMANDS = {"gen", "lint", "test", "render", "smoke", "check"}
 
 
 def cmd_gen(args) -> int:
-    stale = gen_mod.generate(check=args.check)
+    stale = gen_mod.generate(check=args.check, parser=build_parser(), excluded=DEV_COMMANDS)
     if args.check:
         for p in stale:
             print(f"desactualizado: {p.relative_to(ROOT)}")
@@ -1274,96 +1274,108 @@ def cmd_check(args) -> int:
     return rc
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="sumi-sddm", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    def json_option(x):
+        x.add_argument("--json", action="store_true", help="respuesta JSON")
+
+    def complete(action, kind):
+        action.completion_kind = kind
+
     def writer(x):
-        x.add_argument("--json", action="store_true")
+        json_option(x)
         x.add_argument("--expect", metavar="HUELLA", type=stamp_arg,
                        help="escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)")
 
-    v = sub.add_parser("version")
-    v.add_argument("--json", action="store_true")
+    v = sub.add_parser("version", help="muestra la versión y el tipo de instalación")
+    json_option(v)
     v.set_defaults(func=cmd_version)
 
-    c = sub.add_parser("config")
+    c = sub.add_parser("config", help="consulta y edita los ajustes de usuario")
     csub = c.add_subparsers(dest="op", required=True)
-    for name in ("path", "schema", "show", "fonts"):
-        x = csub.add_parser(name)
-        x.add_argument("--json", action="store_true")
-    x = csub.add_parser("get")
-    x.add_argument("key")
-    x.add_argument("--json", action="store_true")
-    x = csub.add_parser("set")
-    x.add_argument("pairs", nargs="+", metavar="CLAVE=VALOR")
+    for name, description in (("path", "ruta de la configuración"), ("schema", "esquema de ajustes"),
+                              ("show", "ajustes efectivos"), ("fonts", "fuentes instaladas")):
+        x = csub.add_parser(name, help=description)
+        json_option(x)
+    x = csub.add_parser("get", help="consulta el valor de un ajuste")
+    complete(x.add_argument("key"), "keys")
+    json_option(x)
+    x = csub.add_parser("set", help="guarda valores de configuración")
+    complete(x.add_argument("pairs", nargs="+", metavar="CLAVE=VALOR"), "pairs")
     writer(x)
-    x = csub.add_parser("unset")
-    x.add_argument("keys", nargs="+")
+    x = csub.add_parser("unset", help="recupera los valores por defecto de las claves indicadas")
+    complete(x.add_argument("keys", nargs="+"), "keys")
     writer(x)
     csub.add_parser("edit", help="abre $EDITOR con todas las claves; valida antes de guardar (sin --json)")
-    x = csub.add_parser("validate")
-    x.add_argument("file", nargs="?")
-    x.add_argument("--json", action="store_true")
-    for name in ("reset", "restore"):
-        writer(csub.add_parser(name))
+    x = csub.add_parser("validate", help="valida un archivo de configuración")
+    complete(x.add_argument("file", nargs="?"), "file")
+    json_option(x)
+    for name, description in (("reset", "vuelve a los valores por defecto"),
+                              ("restore", "recupera la copia anterior")):
+        writer(csub.add_parser(name, help=description))
     c.set_defaults(func=cmd_config)
 
-    w = sub.add_parser("wallpaper")
+    w = sub.add_parser("wallpaper", help="gestiona el fondo de la pantalla de inicio")
     wsub = w.add_subparsers(dest="op", required=True)
-    x = wsub.add_parser("set")
-    x.add_argument("file")
+    x = wsub.add_parser("set", help="importa un fondo")
+    complete(x.add_argument("file"), "file")
     writer(x)
-    writer(wsub.add_parser("clear"))
-    x = wsub.add_parser("info")
-    x.add_argument("--json", action="store_true")
+    writer(wsub.add_parser("clear", help="retira el fondo de usuario"))
+    x = wsub.add_parser("info", help="consulta el fondo de usuario")
+    json_option(x)
     w.set_defaults(func=cmd_wallpaper)
 
     av = sub.add_parser("avatar", help="tu avatar en la pantalla de inicio (AccountsService)")
     avsub = av.add_subparsers(dest="op", required=True)
-    x = avsub.add_parser("set")
-    x.add_argument("file")
-    x.add_argument("--json", action="store_true")
-    for name in ("info", "clear"):
-        x = avsub.add_parser(name)
-        x.add_argument("--json", action="store_true")
+    x = avsub.add_parser("set", help="recorta y guarda una imagen de avatar")
+    complete(x.add_argument("file"), "file")
+    json_option(x)
+    for name, description in (("info", "consulta el avatar"), ("clear", "retira el avatar")):
+        x = avsub.add_parser(name, help=description)
+        json_option(x)
     av.set_defaults(func=cmd_avatar)
 
     sy = sub.add_parser("system", help="tema instalado en el sistema (helper con pkexec)")
     sysub = sy.add_subparsers(dest="op", required=True)
-    for name in ("status", "probe", "apply", "reset", "rollback", "activate"):
-        x = sysub.add_parser(name)
-        x.add_argument("--json", action="store_true")
+    for name, description in (
+        ("status", "consulta el estado de SDDM y del tema"), ("probe", "prueba la configuración"),
+        ("apply", "aplica los ajustes al tema instalado"), ("reset", "retira los ajustes aplicados"),
+        ("rollback", "recupera los ajustes aplicados anteriormente"), ("activate", "activa el tema Sumi"),
+    ):
+        x = sysub.add_parser(name, help=description)
+        json_option(x)
     x = sysub.add_parser("log", help="qué pasó en la pantalla de inicio (journal, sin root)")
     x.add_argument("--boot", type=int, default=0, help="0 = este arranque, -1 = el anterior…")
-    x.add_argument("--json", action="store_true")
-    x = sysub.add_parser("deactivate")
+    json_option(x)
+    x = sysub.add_parser("deactivate", help="vuelve a otro tema de SDDM")
     x.add_argument("theme", nargs="?", help="tema instalado al que volver (por defecto, el de antes)")
-    x.add_argument("--json", action="store_true")
+    json_option(x)
     sy.set_defaults(func=cmd_system)
 
-    i = sub.add_parser("install")
+    i = sub.add_parser("install", help="instala una copia de usuario o consulta su estado")
     mode = i.add_mutually_exclusive_group(required=True)
     mode.add_argument("--user", action="store_true", help="copia a ~/.local/share/sumi-sddm y lanzador en ~/.local/bin")
-    mode.add_argument("--status", action="store_true")
-    i.add_argument("--json", action="store_true")
+    mode.add_argument("--status", action="store_true", help="consulta el estado de la instalación de usuario")
+    json_option(i)
     i.set_defaults(func=cmd_install)
-    u = sub.add_parser("uninstall")
-    u.add_argument("--user", action="store_true", required=True)
-    u.add_argument("--json", action="store_true")
+    u = sub.add_parser("uninstall", help="retira la copia de usuario")
+    u.add_argument("--user", action="store_true", required=True, help="retira la instalación de usuario")
+    json_option(u)
     u.set_defaults(func=cmd_uninstall)
 
-    p = sub.add_parser("preview")
-    p.add_argument("--out")
-    p.add_argument("--scenario", default="expanded", choices=SCENARIOS)
-    p.add_argument("--size", default="1920x1080")
+    p = sub.add_parser("preview", help="crea una captura de la vista previa")
+    complete(p.add_argument("--out", help="ruta del PNG de salida"), "file")
+    p.add_argument("--scenario", default="expanded", choices=SCENARIOS, help="escenario de la vista previa")
+    p.add_argument("--size", default="1920x1080", help="resolución AnchoxAlto")
     p.add_argument("--backend", default="auto", choices=["auto", *BACKENDS],
                    help="auto: OpenGL y, si no hay contexto gráfico, software")
-    p.add_argument("--json", action="store_true")
+    json_option(p)
     p.set_defaults(func=cmd_preview)
 
-    t = sub.add_parser("try")
-    t.add_argument("--yes", action="store_true")
+    t = sub.add_parser("try", help="abre una ventana de prueba del greeter")
+    t.add_argument("--yes", action="store_true", help="confirma la apertura de la ventana")
     t.set_defaults(func=cmd_try)
 
     g = sub.add_parser("gen")
@@ -1375,7 +1387,7 @@ def main() -> int:
     t.add_argument("--backend", action="append", choices=list(BACKENDS))
     t.set_defaults(func=cmd_test)
     r = sub.add_parser("render")
-    r.add_argument("--out", default=str(ROOT / "tests" / "out"))
+    complete(r.add_argument("--out", default=str(ROOT / "tests" / "out")), "directory")
     r.add_argument("--scenario", action="append", choices=SCENARIOS)
     r.add_argument("--size", action="append", help="AnchoxAlto (repetible); 'all' = " + ",".join(SIZES))
     r.add_argument("--backend", action="append", choices=list(BACKENDS))
@@ -1383,7 +1395,7 @@ def main() -> int:
     r.set_defaults(func=cmd_render)
     s = sub.add_parser("smoke")
     s.add_argument("--backend", action="append", choices=list(BACKENDS))
-    s.add_argument("--user-conf", help="archivo a copiar como theme.conf.user en la copia de prueba")
+    complete(s.add_argument("--user-conf", help="archivo a copiar como theme.conf.user en la copia de prueba"), "file")
     s.add_argument("--with-user-config", action="store_true", help="usar ~/.config/sumi-sddm")
     s.add_argument("--expect-custom", type=int, help="nº de claves distintas del defecto que debe leer el greeter")
     s.add_argument("--seconds", type=float, default=5)
@@ -1392,7 +1404,11 @@ def main() -> int:
     s.set_defaults(func=cmd_smoke)
     sub.add_parser("check").set_defaults(func=cmd_check)
 
-    args = ap.parse_args()
+    return ap
+
+
+def main() -> int:
+    args = build_parser().parse_args()
     j = getattr(args, "json", False)
     if args.cmd in DEV_COMMANDS and state.kind() != "checkout":
         return fail(f"«{args.cmd}» sólo está disponible en el repositorio de Sumi SDDM", j, 2, code="unsupported")

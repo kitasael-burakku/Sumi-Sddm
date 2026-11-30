@@ -1,0 +1,11 @@
+_sumi_sddm_pairs() {
+    if [[ $PREFIX == *=* ]]; then
+        compadd -- @PAIRS@
+    else
+        compadd -S '' -- @ASSIGNMENTS@
+    fi
+}
+
+@FUNCTIONS@
+
+_sumi_sddm "$@"

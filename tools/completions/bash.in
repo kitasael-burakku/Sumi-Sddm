@@ -1,0 +1,116 @@
+_sumi_sddm_load_context() {
+    commands=() options=() valued=() excluded=() positional='' repeat_positional=''
+    case $context in
+@CONTEXTS@
+    esac
+}
+
+_sumi_sddm_contains() {
+    local needle=$1 item
+    shift
+    for item; do
+        [[ $item == "$needle" ]] && return 0
+    done
+    return 1
+}
+
+_sumi_sddm_complete() {
+    local cur prev cword
+    local -a words
+    _comp_initialize -n '=:' -- "$@" || return
+    local context='' positional repeat_positional i word option pending='' stop='' count=0
+    local -a commands options valued excluded used=()
+    _sumi_sddm_load_context
+    for ((i = 1; i < cword; ++i)); do
+        word=${words[i]}
+        if [[ $pending ]]; then
+            pending=''
+        elif [[ ! $stop && $word == -- ]]; then
+            stop=1
+        elif [[ ! $stop && $word == -?* ]]; then
+            option=${word%%=*}
+            used+=("$option")
+            if [[ $word == "$option" ]] && _sumi_sddm_contains "$option" "${valued[@]}"; then
+                pending=$option
+            fi
+        elif ((${#commands[@]})); then
+            [[ ! $stop ]] || return
+            case "$context/$word" in
+@TRANSITIONS@
+                *) return ;;
+            esac
+            used=()
+            _sumi_sddm_load_context
+        else
+            ((count += 1))
+        fi
+    done
+
+    local original=$cur attach='' kind='' group taboo candidate
+    local -a candidates=() blocked=()
+    if [[ ! $stop && ! $pending && $cur == --*=* ]]; then
+        option=${cur%%=*}
+        if _sumi_sddm_contains "$option" "${valued[@]}"; then
+            pending=$option
+            attach=$option=
+            cur=${cur#*=}
+        fi
+    fi
+    if [[ $pending ]]; then
+        case "$context/$pending" in
+@OPTION_VALUES@
+        esac
+    elif [[ ! $stop && $cur == -* ]]; then
+        for group in "${excluded[@]}"; do
+            local -a members
+            IFS=' ' read -r -a members <<< "$group"
+            for taboo in "${members[@]}"; do
+                if _sumi_sddm_contains "$taboo" "${used[@]}"; then
+                    blocked+=("${members[@]}")
+                    break
+                fi
+            done
+        done
+        for candidate in "${options[@]}"; do
+            _sumi_sddm_contains "$candidate" "${blocked[@]}" || candidates+=("$candidate")
+        done
+    elif ((${#commands[@]})); then
+        [[ ! $stop ]] && candidates=("${commands[@]}")
+    elif [[ $repeat_positional ]] || ((count == 0)); then
+        kind=$positional
+    fi
+
+    case $kind in
+        file) _comp_compgen_filedir ;;
+        directory) _comp_compgen_filedir -d ;;
+        keys) candidates=(@KEYS@) ;;
+        pairs)
+            if [[ $cur == *=* ]]; then
+                candidates=(@PAIRS@)
+            else
+                candidates=(@ASSIGNMENTS@)
+                compopt -o nospace 2>/dev/null
+            fi ;;
+    esac
+    for candidate in "${candidates[@]}"; do
+        [[ $candidate == "$cur"* ]] && COMPREPLY+=("$candidate")
+    done
+
+    if [[ $attach ]]; then
+        COMPREPLY=("${COMPREPLY[@]/#/$attach}")
+    fi
+    # Compare with Readline's boundary so quoted or escaped '=' and ':' stay in paths.
+    if [[ $original == *[=:]* ]]; then
+        local raw left
+        _comp_get_words -n '<>&' -c raw
+        if [[ $raw && $original == *"$raw" ]]; then
+            left=${original%"$raw"}
+            if [[ $raw != *[!:=]* ]]; then
+                left+=$raw
+            fi
+            COMPREPLY=("${COMPREPLY[@]#"$left"}")
+        fi
+    fi
+}
+
+complete -F _sumi_sddm_complete sumi-sddm

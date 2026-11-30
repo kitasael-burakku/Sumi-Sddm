@@ -1,9 +1,10 @@
-"""Genera los artefactos derivados del esquema: schema.js (QML), theme.conf y docs/CONFIG.md."""
+"""Genera los artefactos del esquema y las completions de la CLI."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
+from . import completions
 from .paths import ROOT, THEME
 from .schema import Schema, to_ini
 
@@ -105,15 +106,18 @@ TARGETS = {
 }
 
 
-def generate(check: bool = False) -> list[Path]:
+def generate(check: bool = False, *, parser=None, excluded=()) -> list[Path]:
     """Escribe los artefactos; con check=True sólo devuelve los que están desactualizados."""
     s = Schema.load()
+    outputs = {path: render(s) for path, render in TARGETS.items()}
+    if parser is not None:
+        outputs.update(completions.generate(parser, s, excluded))
     stale = []
-    for path, fn in TARGETS.items():
-        text = fn(s)
+    for path, text in outputs.items():
         current = path.read_text(encoding="utf-8") if path.exists() else None
         if current != text:
             stale.append(path)
             if not check:
+                path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
     return stale

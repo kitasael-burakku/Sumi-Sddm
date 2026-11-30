@@ -152,6 +152,18 @@ class PackageContentTest(unittest.TestCase):
         self.assertEqual(lines[0], "#!/bin/sh")
         self.assertEqual(lines[-1], 'exec /usr/bin/python3 -I -B /usr/lib/sumi-sddm/tools/sumi-sddm "$@"')
 
+    def test_shell_completions_belong_to_main_package(self):
+        for rel in ("fish/vendor_completions.d/sumi-sddm.fish", "bash-completion/completions/sumi-sddm",
+                    "zsh/site-functions/_sumi-sddm"):
+            with self.subTest(path=rel):
+                target = Path("usr/share") / rel
+                staged = self.pkg / target
+                self.assertEqual(staged.read_bytes(), (ROOT / "packaging/completions" / staged.name).read_bytes())
+                self.assertEqual(staged.stat().st_mode & 0o777, 0o644)
+                self.assertFalse((self.editor_pkg / target).exists())
+        for metadata in (self.package_metadata, self.editor_metadata):
+            self.assertTrue({"bash-completion", "fish", "zsh"}.isdisjoint(metadata["depends"]))
+
     def test_version_reports_system(self):
         p = self.cli("version", "--json")
         self.assertEqual(p.returncode, 0, p.stderr)
