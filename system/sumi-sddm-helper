@@ -1179,12 +1179,14 @@ def current_in(data: bytes) -> str | None:
     """Valor efectivo de [Theme] Current en un archivo (el último gana), o None si no lo tiene."""
     section, value = None, None
     for line in data.splitlines():
-        m = SECTION_RE.match(line)
+        # SDDM descarta los comentarios con «#» antes de interpretar secciones y valores.
+        content = line.partition(b"#")[0]
+        m = SECTION_RE.match(content)
         if m:
-            section = m.group(1).strip()
+            section = m.group(1)
             continue
         if section == b"Theme":
-            c = CURRENT_RE.match(line)
+            c = CURRENT_RE.match(content)
             if c:
                 value = c.group(2).decode("utf-8", "replace").strip()
     return value
@@ -1196,7 +1198,7 @@ def effective_theme() -> tuple[str, str]:
     files = []
     for d in CONF_DIRS:
         if d.is_dir():
-            files += sorted(p for p in d.glob("*.conf") if p.is_file())
+            files += sorted(p for p in d.glob("*") if not p.name.startswith(".") and p.is_file())
     files.append(SDDM_CONF)
     for f in files:
         try:

@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
+ARCH = ROOT / "packaging" / "arch"
 
 
 class PackagingTest(unittest.TestCase):
@@ -32,7 +34,7 @@ class PackagingTest(unittest.TestCase):
 
     def test_virtual_keyboard_stays_optional(self):
         """Fase D.1: sólo VirtualKeyboard.qml importa QtQuick.VirtualKeyboard, y nadie lo referencia de forma estática
-        (el Greeter lo crea con Qt.createComponent, que falla en silencio sin el módulo). Sin dependencia nueva."""
+        (el Greeter lo crea con Qt.createComponent, que falla en silencio sin el módulo)."""
         theme = ROOT / "theme" / "sumi"
         importers = sorted(f.name for f in theme.rglob("*.qml")
                            if re.search(r"^\s*import\s+QtQuick\.VirtualKeyboard\b", f.read_text(), re.M))
@@ -43,17 +45,61 @@ class PackagingTest(unittest.TestCase):
                     self.assertNotRegex(f.read_text(), r"^\s*VirtualKeyboard\s*\{", "uso estático: rompería sin el módulo")
         greeter = (theme / "components" / "Greeter.qml").read_text()
         self.assertIn('Qt.createComponent(keyboardSource)', greeter)
-        text = (ROOT / "packaging" / "arch" / "PKGBUILD").read_text()
-        self.assertNotIn("virtualkeyboard", text.lower(), "ni depends ni optdepends hasta la fase E")
 
 
+class PackageLifecycleTest(unittest.TestCase):
+    def hook(self, name, *versions, theme="", result=0):
+        script = '''
+source "$1"
+_sumi_sddm_configured_theme() { printf '%s\\n' "$configured_theme"; return "$probe_result"; }
+configured_theme=$3 probe_result=$4
+"$2" "${@:5}"
+'''
+        p = subprocess.run(["bash", "-ec", script, "bash", str(ARCH / "sumi-sddm.install"), name,
+                            theme, str(result), *versions], check=True, capture_output=True, text=True, timeout=10)
+        return p.stdout
 
-def build(pkgdir: Path, name: str) -> None:
+    def test_pre_remove_warns_if_sumi_is_selected(self):
+        message = self.hook("pre_remove", "0.6.5-1", theme="sumi")
+        self.assertIn("ATENCIÓN", message)
+        self.assertIn("Current=", message)
+        for theme in ("", "orbital"):
+            with self.subTest(theme=theme):
+                self.assertEqual(self.hook("pre_remove", theme=theme), "")
+
+    def test_pre_remove_reports_failure_to_read_selection(self):
+        self.assertIn("No se pudo comprobar", self.hook("pre_remove", result=1))
+
+    def test_install_message_respects_existing_selection(self):
+        message = self.hook("post_install", "0.6.5-1", theme="sumi")
+        self.assertIn("Se mantiene la selección actual", message)
+
+    def test_upgrade_and_reinstall_message_describes_retained_data(self):
+        for old in ("0.6.5-1", "0.6.5-2"):
+            with self.subTest(old=old):
+                self.assertIn("la configuración aplicada, los fondos y el historial",
+                              self.hook("post_upgrade", "0.6.5-2", old))
+
+    def test_remove_message_describes_retained_data(self):
+        message = self.hook("post_remove")
+        for item in ("theme.conf.user", "backgrounds/", "/var/lib/sumi-sddm/", "respaldos", "historial"):
+            self.assertIn(item, message)
+
+
+def build(pkgdir: Path, name: str) -> dict[str, list[str]]:
     """Lo que hace makepkg con un subpaquete: `package_<name>` con pkgdir y pkgname."""
-    arch = ROOT / "packaging" / "arch"
-    script = 'set -e; source ./PKGBUILD; startdir="$1"; pkgdir="$2"; pkgname="$3"; "package_$3"'
-    subprocess.run(["bash", "-c", script, "bash", str(arch), str(pkgdir), name], cwd=arch, check=True,
-                   capture_output=True, text=True, timeout=60)
+    script = '''
+set -e
+source ./PKGBUILD
+startdir=$1 pkgdir=$2 pkgname=$3
+"package_$pkgname"
+printf 'depends=%s\\n' "${depends[@]}"
+printf 'optdepends=%s\\n' "${optdepends[@]}"
+'''
+    output = subprocess.run(["bash", "-c", script, "bash", str(ARCH), str(pkgdir), name], cwd=ARCH, check=True,
+                            capture_output=True, text=True, timeout=60).stdout.splitlines()
+    return {key: [line.split("=", 1)[1] for line in output if line.startswith(key + "=")]
+            for key in ("depends", "optdepends")}
 
 
 class PackageContentTest(unittest.TestCase):
@@ -64,8 +110,8 @@ class PackageContentTest(unittest.TestCase):
         cls._tmp = tempfile.TemporaryDirectory(prefix="sumi-pkg-")
         cls.pkg = Path(cls._tmp.name) / "pkg"
         cls.editor_pkg = Path(cls._tmp.name) / "pkg-editor"
-        build(cls.pkg, "sumi-sddm")
-        build(cls.editor_pkg, "sumi-sddm-editor")
+        cls.package_metadata = build(cls.pkg, "sumi-sddm")
+        cls.editor_metadata = build(cls.editor_pkg, "sumi-sddm-editor")
         cls.lib = cls.pkg / "usr" / "lib" / "sumi-sddm"
         cls.home = Path(cls._tmp.name) / "home"
         cls.home.mkdir()
@@ -150,6 +196,30 @@ class PackageContentTest(unittest.TestCase):
         self.assertFalse(list(self.pkg.rglob("sumi_sddm_editor")), "el tema no lleva el editor")
         self.assertNotIn("pyside6", text.split("package_sumi-sddm()")[1].split("package_sumi-sddm-editor()")[0],
                          "el tema nunca depende de PySide6")
+
+    def test_optional_dependencies_stay_out_of_required_dependencies(self):
+        for metadata, optional in ((self.package_metadata, {"accountsservice", "qt6-imageformats",
+                                    "qt6-virtualkeyboard", "sumi-sddm-editor"}),
+                                   (self.editor_metadata, {"qt6-svg"})):
+            self.assertEqual({item.split(":", 1)[0] for item in metadata["optdepends"]}, optional)
+            self.assertTrue(optional.isdisjoint(metadata["depends"]))
+            self.assertTrue({"sumi-shell", "quickshell"}.isdisjoint(metadata["depends"]))
+
+    def test_package_excludes_admin_data_and_service_configuration(self):
+        for package in (self.pkg, self.editor_pkg):
+            for path in ("etc", "var", "usr/lib/systemd", "usr/share/libalpm/hooks",
+                         "usr/share/sddm/themes/sumi/theme.conf.user", "usr/share/sddm/themes/sumi/backgrounds"):
+                with self.subTest(package=package.name, path=path):
+                    self.assertFalse((package / path).exists())
+
+    def test_privileged_files_have_expected_modes(self):
+        for path in (self.lib, self.lib / "tools", self.lib / "tools/sumiconf", self.lib / "schema",
+                     self.lib / "sumi-sddm-helper"):
+            self.assertEqual(stat.S_IMODE(path.lstat().st_mode), 0o755, path)
+        policy = self.pkg / "usr/share/polkit-1/actions/org.sumi.sddm.helper.policy"
+        for path in (policy, self.lib / "schema/config-schema.json", *(self.lib / "tools/sumiconf").glob("*.py")):
+            self.assertTrue(stat.S_ISREG(path.lstat().st_mode), path)
+            self.assertEqual(stat.S_IMODE(path.lstat().st_mode), 0o644, path)
 
     def test_editor_files(self):
         lib = self.editor_pkg / "usr/lib/sumi-sddm/editor"

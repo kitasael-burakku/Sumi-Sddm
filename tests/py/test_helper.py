@@ -141,6 +141,21 @@ class StatusAndUsage(Base):
         (self.root / "etc/sddm.conf").write_text("[General]\n")
         self.assertTrue(self.ok("status")["decidedBy"].endswith("sddm.conf.d/theme.conf"))
 
+    def test_effective_theme_respects_sections_comments_and_priority(self):
+        main = self.root / "etc/sddm.conf"
+        dropin = self.root / "etc/sddm.conf.d/zz-sumi"
+        dropin.write_text("[Theme] # Ajuste local\nCurrent = sumi # Tema elegido\n")
+        dropin.with_name(".zz-override.conf").write_text("[Theme]\nCurrent=orbital\n")
+        main.write_text("[General]\nCurrent=orbital\n[ Theme ]\nCurrent=orbital\n")
+        status = self.ok("status")
+        self.assertTrue(status["active"])
+        self.assertEqual(status["decidedBy"], str(dropin))
+        main.write_text("[Theme]\nCurrent = # Usa el tema integrado\n")
+        status = self.ok("status")
+        self.assertEqual(status["activeTheme"], "")
+        self.assertEqual(status["decidedBy"], str(main))
+        self.assertFalse(self.state.exists(), "solo lectura")
+
     def test_usage_and_refusals(self):
         self.assertEqual(self.helper("bogus", rc=2)["code"], "usage")
         self.assertEqual(self.helper("apply", "extra", rc=2)["code"], "usage")

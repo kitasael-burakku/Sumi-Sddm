@@ -33,6 +33,9 @@ En `/etc/sddm.conf`, que es el archivo que SDDM lee al final y el que manda, cam
 Current=orbital
 ```
 
+Tras retirar el paquete, puedes usar la misma edición para elegir otro tema instalado. Un `Current=` vacío
+selecciona el tema integrado de SDDM y prevalece sobre los valores de `sddm.conf.d`.
+
 `sudo nano /etc/sddm.conf` vale. El helper guarda el archivo tal como estaba la primera vez que lo tocó en
 `/var/lib/sumi-sddm/sddm.conf.original` (se escribe una sola vez y nunca se sobrescribe ni se poda). Las versiones
 hasta la 0.6.5 lo guardaban en `/var/lib/sumi-sddm/backups/*-activate-*/sddm.conf`, que sigue ahí.

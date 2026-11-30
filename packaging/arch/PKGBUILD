@@ -34,6 +34,8 @@ package_sumi-sddm() {
   pkgdesc="Minimal SDDM login theme with Login Edge, a notch-shaped sign-in panel at the top, plus its command-line tool and a polkit helper to apply its settings"
   depends=('sddm' 'qt6-declarative' 'python' 'polkit' 'util-linux' 'systemd')
   optdepends=('qt6-imageformats: WebP wallpapers'
+              'qt6-virtualkeyboard: on-screen keyboard when configured in SDDM'
+              'accountsservice: set your login screen avatar'
               'sumi-sddm-editor: graphical settings window')
   install=sumi-sddm.install
   local src

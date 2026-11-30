@@ -33,7 +33,8 @@ en el borde superior de la pantalla: está recogido mientras no lo usas y se des
 - `qt6-declarative`, `python`, `polkit`, `util-linux`, `systemd`.
 - Opcional: `qt6-imageformats`, para wallpapers en WebP.
 - Opcional: `qt6-virtualkeyboard`, para el teclado en pantalla (ver [Teclado](#teclado)).
-- Opcional, sólo para la ventana de ajustes: `pyside6`.
+- Opcional: `accountsservice`, para cambiar tu avatar de inicio con `sumi-sddm avatar`.
+- Opcional: `sumi-sddm-editor`, la ventana de ajustes basada en PySide6. `qt6-svg` permite mostrar su icono en la ventana.
 
 El paquete está pensado para **Arch Linux y derivadas** (CachyOS, EndeavourOS…). Si usas otra distribución,
 mira [Otras distribuciones](#otras-distribuciones).
@@ -76,6 +77,21 @@ Para volver al tema anterior: `sumi-sddm system deactivate`.
 
 Estas órdenes usan un pequeño helper con privilegios (`/usr/lib/sumi-sddm/sumi-sddm-helper`) a través de
 polkit: piden tu contraseña cada vez y guardan una copia de seguridad antes de tocar `/etc/sddm.conf`.
+
+### Desinstalar
+
+Consulta `sumi-sddm system status` antes de retirar el tema. Si SDDM tiene Sumi configurado, ejecuta
+`sumi-sddm system deactivate`. Para cambiar a un tema concreto, añade su nombre a esa orden.
+
+```sh
+sudo pacman -R sumi-sddm-editor sumi-sddm  # omite sumi-sddm-editor si no lo instalaste
+```
+
+Pacman conserva la selección del gestor de inicio y los ajustes de SDDM. También quedan `~/.config/sumi-sddm/`,
+la configuración y los fondos aplicados en `/usr/share/sddm/themes/sumi/`, y los respaldos e historial en
+`/var/lib/sumi-sddm/`. Una reinstalación vuelve a usar los archivos aplicados. Si retiraste el paquete con Sumi
+todavía seleccionado, elige otro tema instalado o deja `Current=` en `[Theme]` de `/etc/sddm.conf` para usar
+el tema integrado de SDDM.
 
 ## Si algo sale mal
 

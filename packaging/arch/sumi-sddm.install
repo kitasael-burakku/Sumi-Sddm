@@ -1,23 +1,36 @@
 # Mensajes de pacman. No activan, no reinician y no tocan /etc: eso sólo lo hace el helper, por orden del usuario.
 
 post_install() {
-  echo ">>> Sumi SDDM está instalado pero NO activo: la pantalla de inicio sigue con su tema actual."
+  echo ">>> Sumi SDDM instalado. Se mantiene la selección actual del tema y del gestor de inicio."
   echo ">>> Aplicar tu configuración: sumi-sddm system apply · activar: sumi-sddm system activate"
   echo ">>> Recuperación desde una TTY: sudo /usr/lib/sumi-sddm/sumi-sddm-helper deactivate"
 }
 
 post_upgrade() {
-  echo ">>> Sumi SDDM actualizado. Tu configuración aplicada (theme.conf.user, backgrounds/user.*) se conserva."
+  echo ">>> Paquete de Sumi SDDM reemplazado. Se conservan la configuración aplicada, los fondos y el historial."
+}
+
+_sumi_sddm_configured_theme() {
+  # Comparte el orden de lectura del helper sin ejecutar verbos ni leer el estado administrativo.
+  /usr/bin/timeout -k 1s 3s /usr/bin/python3 -IB -c '
+import runpy
+
+helper = runpy.run_path("/usr/lib/sumi-sddm/sumi-sddm-helper")
+print(helper["effective_theme"]()[0])
+'
 }
 
 pre_remove() {
-  if grep -Eqs '^[[:space:]]*Current[[:space:]]*=[[:space:]]*sumi[[:space:]]*$' /etc/sddm.conf; then
-    echo ">>> ATENCIÓN: Sumi es el tema ACTIVO de SDDM. Sin él, SDDM usará su tema interno."
-    echo ">>> Antes de desinstalar, mejor: sudo /usr/lib/sumi-sddm/sumi-sddm-helper deactivate"
+  local theme
+  if ! theme=$(_sumi_sddm_configured_theme 2>/dev/null); then
+    echo ">>> No se pudo comprobar el tema configurado en SDDM. Revisa [Theme] Current después de la retirada."
+  elif [ "$theme" = sumi ]; then
+    echo ">>> ATENCIÓN: SDDM tiene configurado el tema Sumi, que se retira en esta transacción."
+    echo ">>> Selecciona otro tema instalado o usa [Theme] Current= en /etc/sddm.conf para el tema integrado."
   fi
 }
 
 post_remove() {
-  echo ">>> Quedan, si se aplicaron: /usr/share/sddm/themes/sumi/{theme.conf.user,backgrounds/} y /var/lib/sumi-sddm/"
-  echo ">>> (respaldos del helper). Se pueden borrar a mano."
+  echo ">>> Se conservan, si existen, theme.conf.user y backgrounds/ en /usr/share/sddm/themes/sumi/."
+  echo ">>> Los respaldos y el historial administrativo se conservan en /var/lib/sumi-sddm/."
 }
