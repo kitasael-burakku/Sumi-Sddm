@@ -1,36 +1,45 @@
 function __sumi_sddm_at --argument-names target mode
     set -e argv[1..2]
-    set -l words (commandline -opc)
+    set -l words (commandline --current-process --tokens-raw --cut-at-cursor)
     set -e words[1]
     set -l context
     set -l used
     set -l pending
     set -l stop
     set -l positional_seen
+    set -l interrupted
 
     for word in $words
         if set -q pending[1]
+            if string match -qr -- '^-[^0-9]' "$word"
+                return 1
+            end
             set -e pending[1]
         else if not set -q stop[1]; and test "$word" = --
             set stop yes
-        else if not set -q stop[1]; and string match -qr -- '^-.+' "$word"
+        else if not set -q stop[1]; and string match -qr -- '^-[^0-9]' "$word"
             set -l option (string split -m 1 -- '=' "$word")[1]
+            set -l valued
+            switch "$context/$option"
+@OPTIONS@
+                case '*'
+                    return 1
+            end
             set -a used "$option"
-            if test "$option" = "$word"
-                switch "$context/$option"
-@VALUE_OPTIONS@
-                end
+            set -q positional_seen[1]; and set interrupted yes
+            if set -q valued[1]
+                test "$option" = "$word"; and set pending "$option"
+            else if test "$option" != "$word"
+                return 1
             end
         else
             set -l next
-            if not set -q stop[1]
-                switch "$context/$word"
+            switch "$context/$word"
 @TRANSITIONS@
-                end
             end
             if set -q next[1]
                 set context "$next"
-                set -e used
+                set -e used stop
             else
                 switch "$context"
                     case @PARENTS@
@@ -54,12 +63,16 @@ function __sumi_sddm_at --argument-names target mode
             for option in $argv
                 contains -- "$option" $used; and return 1
             end
-        case command
-            not set -q stop[1]; or return 1
-        case first
+        case first first-path first-path-literal
             not set -q pending[1]; and not set -q positional_seen[1]; or return 1
+            switch "$mode"
+                case first-path
+                    not set -q stop[1]; or return 1
+                case first-path-literal
+                    set -q stop[1]; or return 1
+            end
         case repeat
-            not set -q pending[1]; or return 1
+            not set -q pending[1]; and not set -q interrupted[1]; or return 1
     end
     return 0
 end
@@ -72,10 +85,16 @@ function __sumi_sddm_pairs
     end
 end
 
-function __sumi_sddm_option_path
-    # Complete only the value, including when the whole path is quoted after '='.
-    set -l value (commandline -ct | string replace -r -- '^--[^=]*=' '')
-    __fish_complete_path "$value"
+function __sumi_sddm_path
+    set -l token (commandline -ct | string collect)
+    if string match -q -- '--*=*' "$token"
+        # Only complete the value, including when it starts with a quote.
+        set -l value (string replace -r -- '^--[^=]*=' '' "$token" | string collect)
+        __fish_complete_path "$value"
+    else
+        # A bare path beginning with '-' could be parsed as an option.
+        __fish_complete_path "$token" | string replace -r -- '^-(?=[^0-9])' './-'
+    end
 end
 
 complete -c sumi-sddm -f

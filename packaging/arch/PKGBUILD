@@ -27,7 +27,7 @@ check() {
   [ "$(tr -d '[:space:]' < VERSION)" = "$pkgver" ] || { echo "pkgver ≠ VERSION"; return 1; }
   python3 -B -m unittest discover -s tests/py -p 'test_helper.py'
   python3 -B -m unittest discover -s tests/py -p 'test_packaging.py'
-  python3 -B -m unittest discover -s tests/py -p 'test_completions.py'
+  python3 -B -m unittest discover -s tests/py -p 'test_completions*.py'
   python3 -B -m unittest discover -s tests/py -p 'test_wallpaper.py'
   QT_QPA_PLATFORM=offscreen python3 -B -m unittest discover -s tests/py -p 'test_editor_backend.py'
 }

@@ -51,26 +51,32 @@ _sumi_sddm_contains() {
 }
 
 _sumi_sddm_complete() {
-    local cur prev cword
+    local cur cword
     local -a words
-    _comp_initialize -n '=:' -- "$@" || return
-    local context='' positional repeat_positional i word option pending='' stop='' count=0
+    COMPREPLY=()
+    _comp_get_words -n '=:' cur words cword
+    ((cword > 0)) || return
+    local context='' positional repeat_positional i word option pending='' stop='' count=0 interrupted=''
     local -a commands options valued excluded used=()
     _sumi_sddm_load_context
     for ((i = 1; i < cword; ++i)); do
         word=${words[i]}
         if [[ $pending ]]; then
+            [[ $word != -?* || $word == -[0-9]* ]] || return
             pending=''
         elif [[ ! $stop && $word == -- ]]; then
             stop=1
-        elif [[ ! $stop && $word == -?* ]]; then
+        elif [[ ! $stop && $word == -?* && $word != -[0-9]* ]]; then
             option=${word%%=*}
+            _sumi_sddm_contains "$option" "${options[@]}" || return
             used+=("$option")
-            if [[ $word == "$option" ]] && _sumi_sddm_contains "$option" "${valued[@]}"; then
-                pending=$option
+            ((count > 0)) && interrupted=1
+            if _sumi_sddm_contains "$option" "${valued[@]}"; then
+                [[ $word == "$option" ]] && pending=$option
+            elif [[ $word != "$option" ]]; then
+                return
             fi
         elif ((${#commands[@]})); then
-            [[ ! $stop ]] || return
             case "$context/$word" in
                 /version) context=version ;;
                 /config) context=config ;;
@@ -108,7 +114,7 @@ _sumi_sddm_complete() {
                 system/deactivate) context=system/deactivate ;;
                 *) return ;;
             esac
-            used=()
+            used=() stop=''
             _sumi_sddm_load_context
         else
             ((count += 1))
@@ -126,12 +132,24 @@ _sumi_sddm_complete() {
         fi
     fi
     if [[ $pending ]]; then
+        [[ $attach || $cur != -[^0-9]* ]] || return
         case "$context/$pending" in
             preview/--out) kind=file ;;
             preview/--scenario) candidates=(compact expanded typing caps authenticating failed info sessions confirm manual other nopass single many nosessions secondary) ;;
             preview/--backend) candidates=(auto software opengl) ;;
         esac
     elif [[ ! $stop && $cur == -* ]]; then
+        # Consider options to the right of the token being edited, up to
+        # the separator or the next subcommand, whichever comes first.
+        for ((i = cword + 1; i < ${#words[@]}; ++i)); do
+            word=${words[i]}
+            [[ $word != -- ]] || break
+            if [[ $word == -?* ]]; then
+                used+=("${word%%=*}")
+            elif ((${#commands[@]})); then
+                break
+            fi
+        done
         for group in "${excluded[@]}"; do
             local -a members
             IFS=' ' read -r -a members <<< "$group"
@@ -146,14 +164,24 @@ _sumi_sddm_complete() {
             _sumi_sddm_contains "$candidate" "${blocked[@]}" || candidates+=("$candidate")
         done
     elif ((${#commands[@]})); then
-        [[ ! $stop ]] && candidates=("${commands[@]}")
-    elif [[ $repeat_positional ]] || ((count == 0)); then
+        candidates=("${commands[@]}")
+    elif [[ $repeat_positional && ! $interrupted ]] || ((count == 0)); then
         kind=$positional
     fi
 
     case $kind in
-        file) _comp_compgen_filedir ;;
-        directory) _comp_compgen_filedir -d ;;
+        file|directory)
+            # Readline's path provider may expand shell expressions in the
+            # typed part. Only pass it a literal prefix.
+            [[ $cur != *['$`']* ]] || return
+            local -a flags=(-f)
+            [[ $kind == directory ]] && flags+=(-d)
+            _comp_compgen_filedir "${flags[@]}"
+            if [[ ! $stop && ! $attach ]]; then
+                for i in "${!COMPREPLY[@]}"; do
+                    [[ ${COMPREPLY[i]} == -[^0-9]* ]] && COMPREPLY[i]=./${COMPREPLY[i]}
+                done
+            fi ;;
         keys) candidates=(background backgroundFill blurRadius dimOpacity backgroundColor accentColor textColor errorColor notchColor fieldColor fontFamily uiScale fontScale notchCompactWidth notchCompactHeight notchExpandedWidth notchRadius notchShoulder notchStartExpanded notchIdleCollapse clockPosition clockFormat clockSeconds clockScale clockWeight clockOffsetX clockOffsetY dateFormat userStrip avatarSize userNames userInactiveOpacity userStripMargin manualUser showShutdown showRestart showSuspend animations animationSpeed multiMonitor authTimeout) ;;
         pairs)
             if [[ $cur == *=* ]]; then
@@ -167,6 +195,24 @@ _sumi_sddm_complete() {
         [[ $candidate == "$cur"* ]] && COMPREPLY+=("$candidate")
     done
 
+    # Readline preserves the part of the word to the right of the cursor.
+    # Offer only candidates compatible with it, without inserting it twice.
+    local tail=${words[cword]#"$original"} quoted
+    if [[ $tail && $tail != "${words[cword]}" ]]; then
+        # In the name of an attached option, leave its value alone.
+        if [[ $pending || $cur != --* || $tail != =* ]]; then
+            case $cur in
+                \"*) tail=${tail%\"} ;;
+                \'*) tail=${tail%\'} ;;
+            esac
+            local -a matches=()
+            for candidate in "${COMPREPLY[@]}"; do
+                [[ $candidate == *"$tail" ]] && matches+=("${candidate%"$tail"}")
+            done
+            COMPREPLY=("${matches[@]}")
+            compopt -o nospace 2>/dev/null
+        fi
+    fi
     if [[ $attach ]]; then
         COMPREPLY=("${COMPREPLY[@]/#/$attach}")
     fi
@@ -181,6 +227,20 @@ _sumi_sddm_complete() {
             fi
             COMPREPLY=("${COMPREPLY[@]#"$left"}")
         fi
+    fi
+    # Readline's filename quoting leaves expansions active inside an open
+    # double quote. Preserve the opening quote and quote its contents here.
+    if [[ ( $kind == file || $kind == directory ) && $cur == \"* ]]; then
+        compopt +o filenames -o noquote 2>/dev/null
+        for i in "${!COMPREPLY[@]}"; do
+            quoted=${COMPREPLY[i]}
+            quoted=${quoted//\\/\\\\}
+            quoted=${quoted//\$/\\\$}
+            quoted=${quoted//\`/\\\`}
+            quoted=${quoted//\"/\\\"}
+            quoted=${quoted//!/\"\'!\'\"}
+            COMPREPLY[i]=$quoted
+        done
     fi
 }
 

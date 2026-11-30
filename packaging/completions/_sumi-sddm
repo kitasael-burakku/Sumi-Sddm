@@ -9,15 +9,113 @@ _sumi_sddm_pairs() {
     fi
 }
 
+_sumi_sddm_files() {
+    # _path_files can expand a parameter prefix and glob qualifiers. The
+    # CLI takes literal paths, so never pass executable syntax to it.
+    if [[ $compstate[quote] != "'" && $PREFIX == */* && $PREFIX == *['$`']* ]]; then
+        return 1
+    fi
+    if [[ $PREFIX == '~'* ]]; then
+        local user=${PREFIX%%/*}
+        [[ ${user:1} != *[^a-zA-Z0-9._+-]* ]] || return 1
+    fi
+    local -a path_options
+    local -a ignored=('-[^0-9]*')
+    local separator=${words[(Ie)--]}
+    if (( ! separator || separator >= CURRENT )); then
+        if [[ $words[CURRENT] != --*=* && $PREFIX != */* ]]; then
+            path_options+=(-F ignored)
+        fi
+    fi
+    # With an existing closing quote, the normal space would go inside it.
+    [[ $QISUFFIX ]] && path_options+=(-S '')
+    local pattern_match=$compstate[pattern_match]
+    compstate[pattern_match]=''
+    _files "$@" "${path_options[@]}"
+    local result=$?
+    compstate[pattern_match]=$pattern_match
+    return $result
+}
+
+_sumi_sddm_specs() {
+    local scope=$1
+    shift
+    local -a switches=("${(@s: :)1}") valued=("${(@s: :)2}") right blocked
+    shift 2
+    local i word option spec exclusions
+    local seen='' interrupted='' pending=''
+    local stop=''
+
+    for ((i = 2; i < CURRENT; ++i)); do
+        word=$words[i]
+        if [[ $pending ]]; then
+            [[ $word != -[^0-9]* ]] || return 1
+            pending=''
+        elif [[ ! $stop && $word == -- ]]; then
+            stop=1
+        elif [[ ! $stop && $word == -[^0-9]* ]]; then
+            option=${word%%=*}
+            if (( ${valued[(Ie)$option]} )); then
+                [[ $word == "$option" ]] && pending=1
+            elif [[ $word != "$option" ]] || (( ! ${switches[(Ie)$option]} )); then
+                return 1
+            fi
+            [[ $seen ]] && interrupted=1
+        else
+            [[ $scope == group ]] && break
+            seen=1
+        fi
+    done
+
+    if [[ ! $stop && $PREFIX == -* ]]; then
+        for ((i = CURRENT + 1; i <= $#words; ++i)); do
+            word=$words[i]
+            [[ $word != -- ]] || break
+            if [[ $word == -[^0-9]* ]]; then
+                right+=("${word%%=*}")
+            elif [[ $scope == group ]]; then
+                break
+            fi
+        done
+    fi
+
+    for spec; do
+        if [[ $spec == \(* ]]; then
+            exclusions=${spec%%)*}
+            blocked=("${(@s: :)${exclusions:1}}")
+            option=${spec#*)}
+        else
+            blocked=()
+            option=$spec
+        fi
+        if [[ $option == -* ]]; then
+            option=${option%%[=\[:]*}
+            blocked+=("$option")
+        fi
+        # Mark options as unavailable while allowing _arguments to parse them.
+        for option in "${blocked[@]}"; do
+            if (( ${right[(Ie)$option]} )); then
+                spec=!$spec
+                break
+            fi
+        done
+        [[ $interrupted && $spec == \*:* ]] && spec=!$spec
+        specs+=("$spec")
+    done
+    return 0
+}
+
 _sumi_sddm() {
+    local -a specs
     local curcontext="$curcontext" context state state_descr line
     typeset -A opt_args
     local -a commands=('version:muestra la versión y el tipo de instalación' 'config:consulta y edita los ajustes de usuario' 'wallpaper:gestiona el fondo de la pantalla de inicio' 'avatar:tu avatar en la pantalla de inicio (AccountsService)' 'system:tema instalado en el sistema (helper con pkexec)' 'install:instala una copia de usuario o consulta su estado' 'uninstall:retira la copia de usuario' 'preview:crea una captura de la vista previa' 'try:abre una ventana de prueba del greeter')
-    _arguments -C -S \
+    _sumi_sddm_specs group '-h --help' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '1:comando:->command' \
-        '*::argumentos:->subcommand' && return 0
+        '*::argumentos:->subcommand' || return
+    _arguments -C -S "${specs[@]}" && return 0
     case $state in
         command) _describe 'comando' commands ;;
         subcommand)
@@ -36,21 +134,25 @@ _sumi_sddm() {
 }
 
 _sumi_sddm_version() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_config() {
+    local -a specs
     local curcontext="$curcontext" context state state_descr line
     typeset -A opt_args
     local -a commands=('path:ruta de la configuración' 'schema:esquema de ajustes' 'show:ajustes efectivos' 'fonts:fuentes instaladas' 'get:consulta el valor de un ajuste' 'set:guarda valores de configuración' 'unset:recupera los valores por defecto de las claves indicadas' 'edit:abre $EDITOR con todas las claves; valida antes de guardar (sin --json)' 'validate:valida un archivo de configuración' 'reset:vuelve a los valores por defecto' 'restore:recupera la copia anterior')
-    _arguments -C -S \
+    _sumi_sddm_specs group '-h --help' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '1:comando:->command' \
-        '*::argumentos:->subcommand' && return 0
+        '*::argumentos:->subcommand' || return
+    _arguments -C -S "${specs[@]}" && return 0
     case $state in
         command) _describe 'comando' commands ;;
         subcommand)
@@ -71,98 +173,122 @@ _sumi_sddm_config() {
 }
 
 _sumi_sddm_config_path() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_config_schema() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_config_show() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_config_fonts() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_config_get() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '--json[respuesta JSON]' \
-        '1:key:(background backgroundFill blurRadius dimOpacity backgroundColor accentColor textColor errorColor notchColor fieldColor fontFamily uiScale fontScale notchCompactWidth notchCompactHeight notchExpandedWidth notchRadius notchShoulder notchStartExpanded notchIdleCollapse clockPosition clockFormat clockSeconds clockScale clockWeight clockOffsetX clockOffsetY dateFormat userStrip avatarSize userNames userInactiveOpacity userStripMargin manualUser showShutdown showRestart showSuspend animations animationSpeed multiMonitor authTimeout)'
+        '1:key:(background backgroundFill blurRadius dimOpacity backgroundColor accentColor textColor errorColor notchColor fieldColor fontFamily uiScale fontScale notchCompactWidth notchCompactHeight notchExpandedWidth notchRadius notchShoulder notchStartExpanded notchIdleCollapse clockPosition clockFormat clockSeconds clockScale clockWeight clockOffsetX clockOffsetY dateFormat userStrip avatarSize userNames userInactiveOpacity userStripMargin manualUser showShutdown showRestart showSuspend animations animationSpeed multiMonitor authTimeout)' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_config_set() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' --expect \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '--json[respuesta JSON]' \
         '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:' \
-        '*:CLAVE=VALOR:_sumi_sddm_pairs'
+        '*:CLAVE=VALOR:_sumi_sddm_pairs' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_config_unset() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' --expect \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '--json[respuesta JSON]' \
         '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:' \
-        '*:keys:(background backgroundFill blurRadius dimOpacity backgroundColor accentColor textColor errorColor notchColor fieldColor fontFamily uiScale fontScale notchCompactWidth notchCompactHeight notchExpandedWidth notchRadius notchShoulder notchStartExpanded notchIdleCollapse clockPosition clockFormat clockSeconds clockScale clockWeight clockOffsetX clockOffsetY dateFormat userStrip avatarSize userNames userInactiveOpacity userStripMargin manualUser showShutdown showRestart showSuspend animations animationSpeed multiMonitor authTimeout)'
+        '*:keys:(background backgroundFill blurRadius dimOpacity backgroundColor accentColor textColor errorColor notchColor fieldColor fontFamily uiScale fontScale notchCompactWidth notchCompactHeight notchExpandedWidth notchRadius notchShoulder notchStartExpanded notchIdleCollapse clockPosition clockFormat clockSeconds clockScale clockWeight clockOffsetX clockOffsetY dateFormat userStrip avatarSize userNames userInactiveOpacity userStripMargin manualUser showShutdown showRestart showSuspend animations animationSpeed multiMonitor authTimeout)' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_config_edit() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help' '' \
         '(--help)-h[show this help message and exit]' \
-        '(-h)--help[show this help message and exit]'
+        '(-h)--help[show this help message and exit]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_config_validate() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '--json[respuesta JSON]' \
-        1::file:_files
+        1::file:_sumi_sddm_files || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_config_reset() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' --expect \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '--json[respuesta JSON]' \
-        '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:'
+        '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_config_restore() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' --expect \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '--json[respuesta JSON]' \
-        '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:'
+        '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_wallpaper() {
+    local -a specs
     local curcontext="$curcontext" context state state_descr line
     typeset -A opt_args
     local -a commands=('set:importa un fondo' 'clear:retira el fondo de usuario' 'info:consulta el fondo de usuario')
-    _arguments -C -S \
+    _sumi_sddm_specs group '-h --help' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '1:comando:->command' \
-        '*::argumentos:->subcommand' && return 0
+        '*::argumentos:->subcommand' || return
+    _arguments -C -S "${specs[@]}" && return 0
     case $state in
         command) _describe 'comando' commands ;;
         subcommand)
@@ -175,38 +301,46 @@ _sumi_sddm_wallpaper() {
 }
 
 _sumi_sddm_wallpaper_set() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' --expect \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '--json[respuesta JSON]' \
         '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:' \
-        1:file:_files
+        1:file:_sumi_sddm_files || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_wallpaper_clear() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' --expect \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '--json[respuesta JSON]' \
-        '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:'
+        '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_wallpaper_info() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_avatar() {
+    local -a specs
     local curcontext="$curcontext" context state state_descr line
     typeset -A opt_args
     local -a commands=('set:recorta y guarda una imagen de avatar' 'info:consulta el avatar' 'clear:retira el avatar')
-    _arguments -C -S \
+    _sumi_sddm_specs group '-h --help' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '1:comando:->command' \
-        '*::argumentos:->subcommand' && return 0
+        '*::argumentos:->subcommand' || return
+    _arguments -C -S "${specs[@]}" && return 0
     case $state in
         command) _describe 'comando' commands ;;
         subcommand)
@@ -219,36 +353,44 @@ _sumi_sddm_avatar() {
 }
 
 _sumi_sddm_avatar_set() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '--json[respuesta JSON]' \
-        1:file:_files
+        1:file:_sumi_sddm_files || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_avatar_info() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_avatar_clear() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_system() {
+    local -a specs
     local curcontext="$curcontext" context state state_descr line
     typeset -A opt_args
     local -a commands=('status:consulta el estado de SDDM y del tema' 'probe:prueba la configuración' 'apply:aplica los ajustes al tema instalado' 'reset:retira los ajustes aplicados' 'rollback:recupera los ajustes aplicados anteriormente' 'activate:activa el tema Sumi' 'log:qué pasó en la pantalla de inicio (journal, sin root)' 'deactivate:vuelve a otro tema de SDDM')
-    _arguments -C -S \
+    _sumi_sddm_specs group '-h --help' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '1:comando:->command' \
-        '*::argumentos:->subcommand' && return 0
+        '*::argumentos:->subcommand' || return
+    _arguments -C -S "${specs[@]}" && return 0
     case $state in
         command) _describe 'comando' commands ;;
         subcommand)
@@ -266,96 +408,120 @@ _sumi_sddm_system() {
 }
 
 _sumi_sddm_system_status() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_system_probe() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_system_apply() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_system_reset() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_system_rollback() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_system_activate() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_system_log() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' --boot \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '--boot=[0 = este arranque, -1 = el anterior…]:boot:' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_system_deactivate() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '--json[respuesta JSON]' \
-        1::theme:
+        1::theme: || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_install() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --user --status --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '(--status)--user[copia a ~/.local/share/sumi-sddm y lanzador en ~/.local/bin]' \
         '(--user)--status[consulta el estado de la instalación de usuario]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_uninstall() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --user --json' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '--user[retira la instalación de usuario]' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_preview() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --json' '--out --scenario --size --backend' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--out=[ruta del PNG de salida]:out:_files' \
+        '--out=[ruta del PNG de salida]:out:_sumi_sddm_files' \
         '--scenario=[escenario de la vista previa]:scenario:(compact expanded typing caps authenticating failed info sessions confirm manual other nopass single many nosessions secondary)' \
         '--size=[resolución AnchoxAlto]:size:' \
         '--backend=[auto\: OpenGL y, si no hay contexto gráfico, software]:backend:(auto software opengl)' \
-        '--json[respuesta JSON]'
+        '--json[respuesta JSON]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm_try() {
-    _arguments -S \
+    local -a specs
+    _sumi_sddm_specs leaf '-h --help --yes' '' \
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
-        '--yes[confirma la apertura de la ventana]'
+        '--yes[confirma la apertura de la ventana]' || return
+    _arguments -S "${specs[@]}"
 }
 
 _sumi_sddm "$@"

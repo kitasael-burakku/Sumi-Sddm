@@ -147,7 +147,7 @@ def fish_words(values) -> str:
 
 def fish_arguments(kind: str, choices, schema: Schema) -> list[str]:
     if kind == "file":
-        return ["-F"]
+        return ["-a", "(__sumi_sddm_path)"]
     if kind == "directory":
         return ["-a", "(__fish_complete_directories)"]
     if kind == "pairs":
@@ -158,7 +158,7 @@ def fish_arguments(kind: str, choices, schema: Schema) -> list[str]:
 
 
 def fish(root: Command, schema: Schema) -> dict[str, str]:
-    transitions, valued, entries, parents = [], [], [], []
+    transitions, options, entries, parents = [], [], [], []
     for command in root.walk():
         path = command.path
         if command.children:
@@ -177,25 +177,29 @@ def fish(root: Command, schema: Schema) -> dict[str, str]:
                 flags += ["-l" if long else "-s", name[2:] if long else name[1:]]
             if arg.takes_value:
                 flags += ["-x"]
-                if arg.kind == "file":
-                    flags += ["-a", "(__sumi_sddm_option_path)"]
-                else:
-                    flags += fish_arguments(arg.kind, arg.choices, schema)
-                patterns = fish_words(f"{path}/{name}" for name in arg.names)
-                valued += [f"                    case {patterns}", "                        set pending \"$option\""]
+                flags += fish_arguments(arg.kind, arg.choices, schema)
+
             if arg.description:
                 flags += ["-d", arg.description]
             mode = "option-repeat" if arg.repeatable else "option"
             condition = "__sumi_sddm_at " + fish_words((path, mode, *arg.names, *arg.conflicts))
             entries.append("complete -c sumi-sddm " + fish_words(["-n", condition, *flags]))
+        for takes_value in (False, True):
+            names = [f"{path}/{name}" for arg in command.options if arg.takes_value == takes_value for name in arg.names]
+            if names:
+                statement = "set valued yes" if takes_value else "true"
+                options += [f"                case {fish_words(names)}", f"                    {statement}"]
         if command.positional:
             arg = command.positional
             flags = fish_arguments(arg.kind, arg.choices, schema)
             if flags:
-                mode = "repeat" if arg.repeatable else "first"
-                condition = "__sumi_sddm_at " + fish_words((path, mode))
-                entries.append("complete -c sumi-sddm " + fish_words(["-n", condition, *flags]))
-    return {"TRANSITIONS": "\n".join(transitions), "VALUE_OPTIONS": "\n".join(valued), "PARENTS": fish_words(parents),
+                modes = (("first-path", flags), ("first-path-literal", ["-F"])) if arg.kind == "file" else (
+                    ("repeat" if arg.repeatable else "first", flags),
+                )
+                for mode, flags in modes:
+                    condition = "__sumi_sddm_at " + fish_words((path, mode))
+                    entries.append("complete -c sumi-sddm " + fish_words(["-n", condition, *flags]))
+    return {"TRANSITIONS": "\n".join(transitions), "OPTIONS": "\n".join(options), "PARENTS": fish_words(parents),
             "COMPLETIONS": "\n".join(entries), "PAIRS": fish_words(pairs(schema)),
             "ASSIGNMENTS": fish_words(assignments(schema))}
 
@@ -203,7 +207,7 @@ def fish(root: Command, schema: Schema) -> dict[str, str]:
 def zsh_action(arg: Argument, schema: Schema) -> str:
     if arg.kind in ("choices", "keys"):
         return f"({shlex.join(arg.choices if arg.choices else schema.order)})"
-    return {"file": "_files", "directory": "_directories", "pairs": "_sumi_sddm_pairs"}.get(arg.kind, "")
+    return {"file": "_sumi_sddm_files", "directory": "_directories", "pairs": "_sumi_sddm_pairs"}.get(arg.kind, "")
 
 
 def zsh_escape(text: str) -> str:
@@ -219,7 +223,7 @@ def zsh_name(command: Command) -> str:
 def zsh(root: Command, schema: Schema) -> dict[str, str]:
     functions = []
     for command in root.walk():
-        body = [f"{zsh_name(command)}() {{"]
+        body = [f"{zsh_name(command)}() {{", "    local -a specs"]
         specs = []
         for arg in command.options:
             for name in arg.names:
@@ -239,8 +243,13 @@ def zsh(root: Command, schema: Schema) -> dict[str, str]:
             body += ['    local curcontext="$curcontext" context state state_descr line', "    typeset -A opt_args",
                      f"    local -a commands=({shlex.join(choices)})"]
             specs += ["1:comando:->command", "*::argumentos:->subcommand"]
-        call = "    _arguments " + ("-C " if command.children else "") + "-S "
-        body += [call + "\\\n        " + " \\\n        ".join(map(shlex.quote, specs))]
+        context = "group" if command.children else "leaf"
+        switches, valued = (" ".join(name for arg in command.options if arg.takes_value == takes_value for name in arg.names)
+                            for takes_value in (False, True))
+        call = "    _sumi_sddm_specs " + shlex.join((context, switches, valued)) + " "
+        body += [call + "\\\n        " + " \\\n        ".join(map(shlex.quote, specs)) + " || return"]
+
+        body.append('    _arguments ' + ('-C ' if command.children else '') + '-S "${specs[@]}"')
         if command.children:
             body[-1] += " && return 0"
             body += ["    case $state in", "        command) _describe 'comando' commands ;;",

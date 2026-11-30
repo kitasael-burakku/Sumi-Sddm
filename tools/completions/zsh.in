@@ -6,6 +6,102 @@ _sumi_sddm_pairs() {
     fi
 }
 
+_sumi_sddm_files() {
+    # _path_files can expand a parameter prefix and glob qualifiers. The
+    # CLI takes literal paths, so never pass executable syntax to it.
+    if [[ $compstate[quote] != "'" && $PREFIX == */* && $PREFIX == *['$`']* ]]; then
+        return 1
+    fi
+    if [[ $PREFIX == '~'* ]]; then
+        local user=${PREFIX%%/*}
+        [[ ${user:1} != *[^a-zA-Z0-9._+-]* ]] || return 1
+    fi
+    local -a path_options
+    local -a ignored=('-[^0-9]*')
+    local separator=${words[(Ie)--]}
+    if (( ! separator || separator >= CURRENT )); then
+        if [[ $words[CURRENT] != --*=* && $PREFIX != */* ]]; then
+            path_options+=(-F ignored)
+        fi
+    fi
+    # With an existing closing quote, the normal space would go inside it.
+    [[ $QISUFFIX ]] && path_options+=(-S '')
+    local pattern_match=$compstate[pattern_match]
+    compstate[pattern_match]=''
+    _files "$@" "${path_options[@]}"
+    local result=$?
+    compstate[pattern_match]=$pattern_match
+    return $result
+}
+
+_sumi_sddm_specs() {
+    local scope=$1
+    shift
+    local -a switches=("${(@s: :)1}") valued=("${(@s: :)2}") right blocked
+    shift 2
+    local i word option spec exclusions
+    local seen='' interrupted='' pending=''
+    local stop=''
+
+    for ((i = 2; i < CURRENT; ++i)); do
+        word=$words[i]
+        if [[ $pending ]]; then
+            [[ $word != -[^0-9]* ]] || return 1
+            pending=''
+        elif [[ ! $stop && $word == -- ]]; then
+            stop=1
+        elif [[ ! $stop && $word == -[^0-9]* ]]; then
+            option=${word%%=*}
+            if (( ${valued[(Ie)$option]} )); then
+                [[ $word == "$option" ]] && pending=1
+            elif [[ $word != "$option" ]] || (( ! ${switches[(Ie)$option]} )); then
+                return 1
+            fi
+            [[ $seen ]] && interrupted=1
+        else
+            [[ $scope == group ]] && break
+            seen=1
+        fi
+    done
+
+    if [[ ! $stop && $PREFIX == -* ]]; then
+        for ((i = CURRENT + 1; i <= $#words; ++i)); do
+            word=$words[i]
+            [[ $word != -- ]] || break
+            if [[ $word == -[^0-9]* ]]; then
+                right+=("${word%%=*}")
+            elif [[ $scope == group ]]; then
+                break
+            fi
+        done
+    fi
+
+    for spec; do
+        if [[ $spec == \(* ]]; then
+            exclusions=${spec%%)*}
+            blocked=("${(@s: :)${exclusions:1}}")
+            option=${spec#*)}
+        else
+            blocked=()
+            option=$spec
+        fi
+        if [[ $option == -* ]]; then
+            option=${option%%[=\[:]*}
+            blocked+=("$option")
+        fi
+        # Mark options as unavailable while allowing _arguments to parse them.
+        for option in "${blocked[@]}"; do
+            if (( ${right[(Ie)$option]} )); then
+                spec=!$spec
+                break
+            fi
+        done
+        [[ $interrupted && $spec == \*:* ]] && spec=!$spec
+        specs+=("$spec")
+    done
+    return 0
+}
+
 @FUNCTIONS@
 
 _sumi_sddm "$@"
