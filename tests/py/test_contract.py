@@ -264,7 +264,7 @@ class StampTest(Base):
         s1 = self.ok("wallpaper", "set", str(a))["stamp"]
         time.sleep(0.02)
         s2 = self.ok("wallpaper", "set", str(b), "--expect", s1)["stamp"]
-        self.assertNotEqual(s1, s2, "misma ruta (backgrounds/user.png), otra imagen: otra huella")
+        self.assertNotEqual(s1, s2, "otra imagen: otra huella")
         self.err("conflict", "wallpaper", "set", str(a), "--expect", s1)
         pv = self.ok("preview", "--backend", "software", "--size", "640x360")
         self.assertEqual((pv["stamp"], pv["backend"]), (s2, "software"))

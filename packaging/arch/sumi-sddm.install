@@ -16,7 +16,10 @@ _sumi_sddm_configured_theme() {
 import runpy
 
 helper = runpy.run_path("/usr/lib/sumi-sddm/sumi-sddm-helper")
-print(helper["effective_theme"]()[0])
+selected = helper["packaged_theme_selected"](helper["theme_selection"]())
+if selected is None:
+    raise SystemExit(1)
+print("sumi" if selected else "")
 '
 }
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -10,6 +11,8 @@ HARNESS = ROOT / "tools" / "harness"
 
 WALLPAPER_STEM = "user"
 WALLPAPER_DIR = "backgrounds"
+WALLPAPER_NAME = re.compile(r"user(?:-[0-9a-f]{16})?\.(?:jpg|png|webp)")
+WALLPAPER_TEMP = re.compile(r"\.user(?:-[0-9a-f]{16})?\.(?:[0-9]+|[a-z0-9_]{8})\.tmp")
 
 
 def _xdg(var: str, fallback: str) -> Path:

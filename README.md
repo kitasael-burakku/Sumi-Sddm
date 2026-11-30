@@ -122,6 +122,9 @@ sumi-sddm avatar set ~/Imágenes/yo.png                  # tu foto de usuario
 sumi-sddm config fonts                                  # tipografías instaladas que puede usar la pantalla de inicio
 ```
 
+Para un nombre relativo que empieza por guion, usa `sumi-sddm wallpaper set -- -fondo.png`. Coloca opciones
+como `--json` antes de `--`.
+
 Las opciones se agrupan en: **fondo, colores, tipografía y escala, Login Edge, reloj, selector de usuarios, energía,
 movimiento y comportamiento**. Cada una, con su rango y su valor por defecto, está en [docs/CONFIG.md](docs/CONFIG.md).
 

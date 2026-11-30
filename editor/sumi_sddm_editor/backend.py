@@ -641,7 +641,7 @@ class Backend(QObject):
         if not self.ready or not p:
             return
         self._clear_messages()
-        self._write(["wallpaper", "set", p])
+        self._write(["wallpaper", "set", "./" + p if p.startswith("-") else p])
 
     @Slot()
     def clearWallpaper(self) -> None:

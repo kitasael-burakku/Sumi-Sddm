@@ -281,6 +281,9 @@ class EditorBackendTest(unittest.TestCase):
         b.setWallpaper("file:///tmp/a%20b%23c.jpg")
         self.idle(b)
         self.assertEqual(self.calls("wallpaper", "set")[-1][2], "/tmp/a b#c.jpg")
+        b.setWallpaper("-beach.png")
+        self.idle(b)
+        self.assertEqual(self.calls("wallpaper", "set")[-1][2], "./-beach.png")
         self.assertEqual(b.values["background"]["value"], "backgrounds/user.png")
 
     def test_reset_needs_two_presses_and_restore(self):

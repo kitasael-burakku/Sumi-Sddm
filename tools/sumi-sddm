@@ -49,6 +49,7 @@ import pwd
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -286,6 +287,7 @@ def config_write(schema: Schema, args) -> str:
         if conf.exists() or conf.is_symlink():
             ini.write_atomic(prev, ini.read_file(conf))
             conf.unlink()
+            ini.fsync_directory(conf.parent)
         return "configuración restablecida (copia en theme.conf.user.prev)"
     if op == "restore":
         if not prev.exists():
@@ -467,6 +469,45 @@ def config_edit(schema: Schema) -> int:
     return 0
 
 
+def previous_wallpaper(schema: Schema) -> str | None:
+    """Nombre del fondo del respaldo. None indica una copia ilegible que se debe conservar."""
+    conf = paths.user_conf()
+    try:
+        bg = load_user(schema, conf.with_name(conf.name + ".prev")).get("background", "")
+    except (ConfigError, OSError):
+        return None
+    return wallpaper_name(bg)
+
+
+def wallpaper_name(background: str) -> str:
+    return Path(background).name if background.startswith(paths.WALLPAPER_DIR + "/") else ""
+
+
+def prune_wallpapers(staged: Path, keep: set[str] | None) -> list[str]:
+    """Retira sólo copias y temporales de la CLI que el archivo guardado y su respaldo ya no usan."""
+    warnings = []
+    removed = False
+    try:
+        if not staged.is_dir():
+            return warnings
+        for file in staged.iterdir():
+            if not paths.WALLPAPER_TEMP.fullmatch(file.name) and (
+                    keep is None or file.name in keep or not paths.WALLPAPER_NAME.fullmatch(file.name)):
+                continue
+            attrs = file.lstat()
+            if attrs.st_uid == os.getuid() and stat.S_ISREG(attrs.st_mode):
+                file.unlink()
+                removed = True
+    except OSError:
+        warnings.append("Could not clean up all unused wallpaper files")
+    if removed:
+        try:
+            ini.fsync_directory(staged)
+        except OSError:
+            warnings.append("Could not sync the wallpaper directory after cleanup")
+    return warnings
+
+
 def cmd_wallpaper(args) -> int:
     j = getattr(args, "json", False)
     staged = paths.staged_backgrounds()
@@ -483,28 +524,32 @@ def cmd_wallpaper(args) -> int:
                                 "bytes": info.size})
             emit(out, j, json.dumps(out, ensure_ascii=False))
             return 0
+        ini.durable_mkdir(paths.config_dir())
         with state.locked():
             state.check_expect(args.expect)
             user = load_user(schema)
+            previous = previous_wallpaper(schema)
+            warnings = prune_wallpapers(staged, None)
+            keep = None if previous is None else {previous}
             if args.op == "set":
-                dest, info = image.copy_validated(Path(args.file), staged, paths.WALLPAPER_STEM)
-                # Quitar copias anteriores con otra extensión (sólo las nuestras: user.<ext>).
-                for old in staged.glob(paths.WALLPAPER_STEM + ".*"):
-                    if old != dest and old.is_file() and not old.is_symlink():
-                        old.unlink()
+                reserved = None if keep is None else keep | {wallpaper_name(user.get("background", ""))}
+                dest, info = image.copy_validated(Path(args.file), staged, paths.WALLPAPER_STEM, reserved)
                 user["background"] = f"{paths.WALLPAPER_DIR}/{dest.name}"
                 save_user(schema, user)
+                warnings += prune_wallpapers(staged, None if keep is None else keep | {dest.name})
                 emit({"background": user["background"], "width": info.width, "height": info.height,
-                      "kind": info.kind, "bytes": info.size, "stamp": state.stamp()}, j,
-                     f"wallpaper preparado: {dest} ({info.width}×{info.height} {info.kind})")
+                      "kind": info.kind, "bytes": info.size, "stamp": state.stamp(),
+                      **({"warnings": warnings} if warnings else {})}, j,
+                     f"wallpaper preparado: {dest} ({info.width}×{info.height} {info.kind})"
+                     + (" · quedaron archivos de fondo pendientes de limpiar" if warnings else ""))
                 return 0
             if args.op == "clear":
                 user.pop("background", None)
                 save_user(schema, user)
-                for old in staged.glob(paths.WALLPAPER_STEM + ".*"):
-                    if old.is_file() and not old.is_symlink():
-                        old.unlink()
-                emit({"stamp": state.stamp()}, j, "wallpaper quitado: se usará el fondo generado")
+                warnings += prune_wallpapers(staged, keep)
+                emit({"stamp": state.stamp(), **({"warnings": warnings} if warnings else {})}, j,
+                     "wallpaper quitado: se usará el fondo generado"
+                     + (" · quedaron archivos de fondo pendientes de limpiar" if warnings else ""))
                 return 0
     except ConfigError as exc:
         return fail_exc(exc, j)
@@ -748,6 +793,8 @@ def system_package(schema: Schema) -> tuple[bytes, dict[str, str], str]:
                     img, kind = f.read(image.MAX_BYTES + 1), info.kind
             finally:
                 os.close(fd)
+            # El helper de API 1 también recibe este nombre fijo si el archivo local usa una variante.
+            vals["background"] = f"{paths.WALLPAPER_DIR}/{paths.WALLPAPER_STEM}.{kind}"
     conf = ini.render(schema, vals, ini.APPLIED_HEADER).encode() if vals else b""
     header = {"format": 1, "conf": len(conf), "image": {"kind": kind, "bytes": len(img)} if kind else None}
     expected = {}

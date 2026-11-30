@@ -95,6 +95,9 @@ La primera vez que una versión con el historial nuevo hace una operación que *
 `reset`, `rollback`, `activate` o `deactivate`) importa `backups/` a `history/` (`state.json` pasa a `format: 2`).
 Pasa aunque la operación no cambie nada (un `apply` que responde `changed: false` también migra). `probe` y
 `status` **no** migran: `probe` sí termina una transacción interrumpida, pero no toca el historial legado.
+Los manifiestos dañados o con fecha inválida se conservan en `backups/` y quedan registrados en `migrated.skipped`.
+Un `state.json` de un formato futuro se conserva y bloquea las operaciones que preparan el historial. Usa la
+versión que lo creó para operar sobre ese historial.
 
 ## 5. Volver a 0.6.5-1 (o alternar versiones)
 
@@ -109,6 +112,9 @@ Pasa aunque la operación no cambie nada (un `apply` que responde `changed: fals
 - Su `rollback` vuelve a alternar entre dos estados.
 - Lo que se aplique con 0.6.5 después de la migración **no** entra en el historial nuevo al volver a actualizar
   (queda sólo en `backups/`; no hay reimportación automática).
+- Si los ajustes locales apuntan a un fondo de reemplazo con nombre `user-<id>.<ext>`, 0.6.5-1 puede
+  leerlo, pero para aplicarlo vuelve a seleccionarlo desde `wallpaper set` con la CLI antigua. Guarda una copia
+  del fondo y de `~/.config/sumi-sddm` antes de hacerlo.
 
 Para una vuelta atrás **completa**, hace falta una copia hecha antes de actualizar (como root):
 
@@ -116,13 +122,17 @@ Para una vuelta atrás **completa**, hace falta una copia hecha antes de actuali
 # antes de instalar la versión nueva
 sudo tar -C / -cpf /root/sumi-antes.tar var/lib/sumi-sddm usr/share/sddm/themes/sumi/theme.conf.user \
     usr/share/sddm/themes/sumi/backgrounds etc/sddm.conf      # (omite lo que no exista)
-# para volver
+sudo tar -tf /root/sumi-antes.tar
+sudo tar -C / --compare -f /root/sumi-antes.tar
+# para volver, verifica la copia y reinstala los paquetes
 sudo pacman -U sumi-sddm-0.6.5-1-any.pkg.tar.zst
-sudo rm -rf /var/lib/sumi-sddm
-sudo tar -C / -xpf /root/sumi-antes.tar
 ```
 
-Si `/etc/sddm.conf` no existía antes, bórralo después de restaurar.
+Para restaurar el estado administrativo completo, aparta primero en un lugar privado el estado actual, los
+fondos aplicados y su configuración, así como `/etc/sddm.conf`. Después extrae la copia verificada con
+`sudo tar -C / -xpf /root/sumi-antes.tar`. Si antes faltaba alguno de esos archivos, deja ese destino ausente.
+Conserva los archivos apartados hasta verificar la recuperación. El respaldo de configuración de usuario
+(`~/.config/sumi-sddm/`) se restaura por separado.
 
 ## Qué no puede pasar
 

@@ -95,7 +95,20 @@ def greeter_pending(main_pid: int) -> bool | None:
         except (OSError, IndexError):
             results.append(None)
             continue
-        if os.fsdecode(theme).rstrip("/") != str(THEME):
+        theme_path = Path(os.fsdecode(theme))
+        same_theme = theme_path == THEME
+        if not same_theme and theme:
+            if not theme_path.is_absolute():
+                results.append(None)
+                continue
+            try:
+                same_theme = theme_path.samefile(THEME)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                results.append(None)
+                continue
+        if not same_theme:
             results.append(True)
         elif changed_at is None:
             results.append(None)

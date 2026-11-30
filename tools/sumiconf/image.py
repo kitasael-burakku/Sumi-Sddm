@@ -6,12 +6,16 @@ comprobar y copiar). El mismo código servirá al helper de la Fase 5.
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import stat
 import struct
+import tempfile
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
+from .ini import durable_mkdir, fsync_directory
 from .schema import ConfigError
 
 MAX_BYTES = 40 * 1024 * 1024
@@ -140,23 +144,32 @@ def inspect(path: Path, min_side: int = MIN_SIDE) -> ImageInfo:
         os.close(fd)
 
 
-def copy_validated(src: Path, dest_dir: Path, stem: str) -> tuple[Path, ImageInfo]:
-    """Valida `src` y lo copia a dest_dir/<stem>.<ext> de forma atómica (0644). Devuelve destino e info."""
+def copy_validated(src: Path, dest_dir: Path, stem: str,
+                   reserved: Collection[str] | None = ()) -> tuple[Path, ImageInfo]:
+    """Copia atómica y durable. Una reserva `None` exige un nombre nuevo."""
     fd = open_regular(Path(src))
     try:
         info = inspect_fd(fd)
-        dest_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
+        durable_mkdir(dest_dir)
         dest = dest_dir / f"{stem}.{info.kind}"
+        if reserved is None or dest.name in reserved:
+            dest = dest_dir / f"{stem}-{secrets.token_hex(8)}.{info.kind}"
+            if dest.exists() or dest.is_symlink():
+                raise FileExistsError(f"ya existe {dest}")
         if dest.is_symlink():
             raise ConfigError(f"{dest}: es un enlace simbólico", en=f"{dest} is a symbolic link")
-        tmp = dest_dir / f".{stem}.{os.getpid()}.tmp"
-        with os.fdopen(os.dup(fd), "rb") as fin, open(tmp, "xb") as fout:
-            fin.seek(0)
-            shutil.copyfileobj(fin, fout, 1024 * 1024)
-            fout.flush()
-            os.fsync(fout.fileno())
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, dest)
+        tmp_fd, tmp = tempfile.mkstemp(dir=dest_dir, prefix=f".{dest.stem}.", suffix=".tmp")
+        try:
+            with os.fdopen(tmp_fd, "wb") as fout, os.fdopen(os.dup(fd), "rb") as fin:
+                fin.seek(0)
+                shutil.copyfileobj(fin, fout, 1024 * 1024)
+                fout.flush()
+                os.fchmod(fout.fileno(), 0o644)
+                os.fsync(fout.fileno())
+            os.replace(tmp, dest)
+            fsync_directory(dest_dir)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
         return dest, info
     finally:
         os.close(fd)

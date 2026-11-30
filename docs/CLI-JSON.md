@@ -80,7 +80,7 @@ Lo que un programa (Settings de Sumi Shell u otro) puede esperar de `sumi-sddm �
 | `config unset CLAVE… [--expect S] --json` | `stamp` |
 | `config reset [--expect S] --json` | `stamp`. Deja la copia en `theme.conf.user.prev` |
 | `config restore [--expect S] --json` | `stamp` |
-| `wallpaper set ARCHIVO [--expect S] --json` | `background`, `width`, `height`, `kind`, `bytes`, `stamp` |
+| `wallpaper set ARCHIVO [--expect S] --json` | `background` (la ruta gestionada puede variar al reemplazar una imagen), `width`, `height`, `kind`, `bytes`, `stamp` |
 | `wallpaper clear [--expect S] --json` | `stamp` |
 | `avatar info --json` | `iconFile` (AccountsService), `exists`, `readableBySddm`, `faceIcon`, `homeOpenToOthers`, `sddmUses` (lo que verá la pantalla de inicio; "" = iniciales) |
 | `avatar set ARCHIVO --json` | lo de `info`, más `source` ({kind, width, height}) y `size` (lado del PNG cuadrado enviado: 512, 384 o 256) |
@@ -104,8 +104,10 @@ respuestas anteriores.
 - `displayManager.sddmInstalled` indica que existe el binario de SDDM. `sddmEnabled` refleja la habilitación
   persistente o en tiempo de ejecución de la unidad. `sddmRunning` se basa en el estado de la unidad y su PID
   principal. Los dos últimos admiten `null` si la respuesta no es concluyente.
-- `themeSelectionKnown: false` señala archivos de SDDM ilegibles. `active`, `activeTheme` y `decidedBy`
-  conservan el resultado de los archivos que sí se pudieron leer.
+- `themeDir` es el `ThemeDir` en disco, o `null` si no se pudo determinar. `activeTheme` es el nombre
+  configurado en `Current`. `active` indica que ese nombre y directorio seleccionan el tema Sumi del paquete.
+  Con `themeSelectionKnown: false`, `active` es `null` y `activeTheme` puede ser `null`. Si varios archivos
+  indican el mismo tema y su orden es ambiguo, `decidedBy` es `null` aunque se conozca el valor.
 - `greeterPending: true` significa que un greeter vivo de SDDM arrancó con otro tema o antes del último
   cambio de los archivos aplicados. `false` significa que los greeters observados arrancaron con Sumi después
   de esos cambios. `null` cubre la ausencia de un greeter verificable, el tiempo de cambio ambiguo y los

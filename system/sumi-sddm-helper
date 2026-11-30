@@ -117,7 +117,7 @@ def verify_own_code() -> None:
 verify_own_code()
 sys.path.insert(0, str(BASE / "tools"))
 from sumiconf import ConfigError, Schema, strict  # noqa: E402
-from sumiconf import image, ini, probe  # noqa: E402
+from sumiconf import image, ini, probe, sddm_config  # noqa: E402
 
 
 # ── Salida y errores ────────────────────────────────────────────────────────────────────────────────────────────
@@ -605,7 +605,16 @@ def legacy_manifest(d: Path) -> dict | None:
     ok = (isinstance(m, dict) and m.get("kind") in ("apply", "reset", "rollback", "activate", "deactivate")
           and type(m.get("time")) in (int, float) and isinstance(m.get("files"), dict)
           and (m.get("sddmConf") is None or (isinstance(m["sddmConf"], str) and SHA_RE.match(m["sddmConf"]))))
-    return m if ok else None
+    if not ok:
+        return None
+    try:
+        when = float(m["time"])
+        if not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", utc_stamp(when)):
+            return None
+    except (ValueError, OverflowError, OSError):
+        return None
+    m["time"] = when
+    return m
 
 
 def migrate_legacy(old: dict) -> dict:
@@ -627,7 +636,7 @@ def migrate_legacy(old: dict) -> dict:
             if m is None:
                 skipped.append(d.name)
             else:
-                entries.append((float(m["time"]), d.name, d, m))
+                entries.append((m["time"], d.name, d, m))
     entries.sort(key=lambda e: (e[0], e[1]))
     parent, original = None, ORIGINAL_CONF.exists()
     # Una migración cortada a medias deja instantáneas legacy-*: al repetirla se reutilizan (mismo origen, mismo
@@ -1171,87 +1180,62 @@ def inspect_bytes(data: bytes) -> image.ImageInfo:
 
 
 # ── /etc/sddm.conf ─────────────────────────────────────────────────────────────────────────────────────────────
-SECTION_RE = re.compile(rb"^\s*\[([^\]]*)\]\s*$")
-CURRENT_RE = re.compile(rb"^(\s*Current\s*=\s*)(.*?)(\s*)$")
+def theme_selection() -> sddm_config.Selection:
+    return sddm_config.read(SDDM_CONF, CONF_DIRS)
 
 
-def current_in(data: bytes) -> str | None:
-    """Valor efectivo de [Theme] Current en un archivo (el último gana), o None si no lo tiene."""
-    section, value = None, None
-    for line in data.splitlines():
-        # SDDM descarta los comentarios con «#» antes de interpretar secciones y valores.
-        content = line.partition(b"#")[0]
-        m = SECTION_RE.match(content)
-        if m:
-            section = m.group(1)
-            continue
-        if section == b"Theme":
-            c = CURRENT_RE.match(content)
-            if c:
-                value = c.group(2).decode("utf-8", "replace").strip()
-    return value
+def configured_theme_dir(selection: sddm_config.Selection) -> Path | None:
+    if selection.directory and selection.directory.startswith("/"):
+        return P(selection.directory)
+    return None
 
 
-def effective_theme(read_errors: list[Path] | None = None) -> tuple[str, str]:
-    """(tema, archivo que lo decide) con el orden de SDDM: conf.d de /usr/lib, de /etc y, el último, /etc/sddm.conf."""
-    theme, where = "", "default"
-    files = []
-    for d in CONF_DIRS:
-        try:
-            entries = sorted(d.iterdir())
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-        except OSError:
-            if read_errors is not None:
-                read_errors.append(d)
-            continue
-        for p in entries:
-            if p.name.startswith("."):
-                continue
-            try:
-                if stat.S_ISREG(p.stat().st_mode):
-                    files.append(p)
-            except FileNotFoundError:
-                continue
-            except OSError:
-                if read_errors is not None:
-                    read_errors.append(p)
-    files.append(SDDM_CONF)
-    for f in files:
-        try:
-            data = f.read_bytes()
-        except FileNotFoundError:
-            continue
-        except OSError:
-            if read_errors is not None:
-                read_errors.append(f)
-            continue
-        v = current_in(data)
-        if v is not None:
-            theme, where = v, str(f)
-    return theme, where
+def uses_packaged_theme_dir(selection: sddm_config.Selection) -> bool | None:
+    directory = configured_theme_dir(selection)
+    if directory is None:
+        return None
+    if directory == THEMES:
+        return True
+    try:
+        return (directory / THEME_NAME).samefile(THEME)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+
+
+def packaged_theme_selected(selection: sddm_config.Selection) -> bool | None:
+    if selection.current is None:
+        return None
+    return uses_packaged_theme_dir(selection) if selection.current == THEME_NAME else False
 
 
 def set_current(data: bytes, value: str | None) -> bytes:
     """Cambia SÓLO el valor de Current en [Theme] (todas sus apariciones); None la quita. Si no hay, la añade."""
-    lines = data.splitlines(keepends=True)
     out, section, done, theme_header = [], None, False, None
-    for line in lines:
+    for line in io.BytesIO(data):
         bare = line.rstrip(b"\r\n")
-        m = SECTION_RE.match(bare)
-        if m:
-            section = m.group(1).strip()
+        header, key, _ = sddm_config.line_fields(bare)
+        if header is not None:
+            section = header
             out.append(line)
-            if section == b"Theme" and theme_header is None:
+            if section == "Theme" and theme_header is None:
                 theme_header = len(out)
             continue
-        c = CURRENT_RE.match(bare) if section == b"Theme" else None
-        if c:
+        if section == "Theme" and key == "Current":
             done = True
-            if value is None:
-                continue
             eol = line[len(bare):] or b"\n"
-            out.append(c.group(1) + value.encode() + c.group(3) + eol)
+            prefix, comment_mark, comment = bare.partition(b"#")
+            if value is None:
+                if comment_mark:
+                    out.append(comment_mark + comment + eol)
+                continue
+            lhs, equal, raw_value = prefix.partition(b"=")
+            text = raw_value.decode("utf-8", "surrogateescape")
+            leading = text[:len(text) - len(text.lstrip())]
+            trailing = text[len(text.rstrip()):] if text.strip() else " " if comment_mark else ""
+            updated = (leading + value + trailing).encode("utf-8", "surrogateescape")
+            out.append(lhs + equal + updated + comment_mark + comment + eol)
             continue
         out.append(line)
     if not done and value is not None:
@@ -1281,10 +1265,11 @@ def version() -> str:
 
 def v_status(_args) -> dict:
     installed = THEME.is_dir() and not THEME.is_symlink()
-    read_errors: list[Path] = []
-    theme, where = effective_theme(read_errors)
-    st: dict = {"version": version(), "installed": installed, "activeTheme": theme, "decidedBy": where,
-                "active": theme == THEME_NAME, "themeSelectionKnown": not read_errors, "applied": {}}
+    selection = theme_selection()
+    active = packaged_theme_selected(selection)
+    st: dict = {"version": version(), "installed": installed, "activeTheme": selection.current,
+                "decidedBy": selection.source, "themeDir": selection.directory,
+                "active": active, "themeSelectionKnown": active is not None, "applied": {}}
     if installed:
         try:
             st["applied"] = {k: sha256(v) for k, v in user_files().items()}
@@ -1397,7 +1382,12 @@ def v_rollback(_args) -> dict:
 
 def v_activate(_args) -> dict:
     check_theme()
-    theme, _where = effective_theme()
+    selection = theme_selection()
+    if selection.current is None:
+        raise HelperError("no se pudo determinar Current en la configuración de SDDM", "io")
+    if uses_packaged_theme_dir(selection) is not True:
+        raise HelperError("ThemeDir no identifica el directorio del tema Sumi instalado", "unsupported")
+    theme = selection.current
     if theme == THEME_NAME:
         return {"changed": False, "activeTheme": theme}
     st = prepare_state()
@@ -1410,14 +1400,14 @@ def v_activate(_args) -> dict:
     before, after = copy.deepcopy(st), copy.deepcopy(st)
     save_original(data, "activate", after, existed)
     rec = new_snapshot(after, "activate", None, conf=blob, extra={"sddmConfExisted": existed})
-    after.update({"previousTheme": theme, "previousInFile": current_in(data), "activatedConf": sha256(new),
+    after.update({"previousTheme": theme, "previousInFile": sddm_config.theme_fields(data).get("Current"),
+                  "activatedConf": sha256(new),
                   "activateBlob": blob, "activateExisted": existed,
                   "lastChange": {"verb": "activate", "time": time.time(), "backup": rec, "by": caller()}})
 
     def check() -> None:
-        now, _ = effective_theme()
-        if now != THEME_NAME:
-            raise HelperError(f"tras escribir, el tema efectivo sigue siendo «{now}»; se ha repuesto el archivo", "io")
+        if packaged_theme_selected(theme_selection()) is not True:
+            raise HelperError("tras escribir, no se confirmó la selección del tema Sumi instalado", "io")
     warnings = transaction("activate", before, after, conf=(data if existed else None, new, like, check),
                            created=[rec])
     res = {"changed": True, "activeTheme": THEME_NAME, "previousTheme": theme, "probe": r, "backup": rec}
@@ -1426,12 +1416,17 @@ def v_activate(_args) -> dict:
 
 def v_deactivate(args) -> dict:
     target = args[0] if args else None
+    selection = theme_selection()
+    directory = configured_theme_dir(selection)
+    active = packaged_theme_selected(selection)
     if target is not None and (not THEME_NAME_RE.match(target) or target == THEME_NAME
-                               or not (THEMES / target / "metadata.desktop").is_file()):
-        raise HelperError(f"«{target}» no es un tema instalado en {THEMES}", "invalid")
-    theme, _ = effective_theme()
-    if theme != THEME_NAME and target is None:
-        return {"changed": False, "activeTheme": theme}
+                               or directory is None or not (directory / target / "metadata.desktop").is_file()):
+        raise HelperError(f"no se pudo confirmar «{target}» en el ThemeDir de SDDM", "invalid")
+    if target is None:
+        if active is None:
+            raise HelperError("no se pudo determinar la selección de SDDM; indica un tema instalado", "io")
+        if active is False:
+            return {"changed": False, "activeTheme": selection.current}
     st = prepare_state(allow_quarantine=target is not None)
     data, like = read_sddm_conf()
     existed = like is not None
@@ -1452,7 +1447,7 @@ def v_deactivate(args) -> dict:
         new = orig
     else:
         prev = target or st.get("previousTheme")
-        if not prev:
+        if not isinstance(prev, str):
             raise HelperError("no se sabe qué tema había antes: indica uno instalado (deactivate TEMA)", "missing")
         in_file = None if target is None and st.get("previousInFile") is None else prev
         new = set_current(data, in_file)
@@ -1465,13 +1460,11 @@ def v_deactivate(args) -> dict:
     after["lastChange"] = {"verb": "deactivate", "time": time.time(), "backup": rec, "by": caller()}
 
     def check() -> None:
-        now, _ = effective_theme()
-        if now == THEME_NAME:
-            raise HelperError("tras escribir, Sumi seguía activo; se ha repuesto el archivo", "io")
+        if packaged_theme_selected(theme_selection()) is not False:
+            raise HelperError("tras escribir, no se confirmó la desactivación del tema Sumi instalado", "io")
     warnings = transaction("deactivate", before, after, conf=(data if existed else None, new, like, check),
                            created=[rec])
-    now, _ = effective_theme()
-    return finish(after, {"changed": True, "activeTheme": now, "backup": rec}, warnings)
+    return finish(after, {"changed": True, "activeTheme": theme_selection().current, "backup": rec}, warnings)
 
 
 VERBS = {"status": v_status, "probe": v_probe, "apply": v_apply, "reset": v_reset, "rollback": v_rollback,

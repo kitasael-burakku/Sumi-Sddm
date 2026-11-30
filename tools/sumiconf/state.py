@@ -70,8 +70,9 @@ def stamp() -> str:
             os.close(fd)
     staged = paths.staged_backgrounds()
     if staged.is_dir():
-        for p in sorted(staged.glob(paths.WALLPAPER_STEM + ".*")):
-            h.update(b"bg:" + _lstat_line(p))
+        for p in sorted(staged.iterdir()):
+            if p.name.startswith(paths.WALLPAPER_STEM + ".") or paths.WALLPAPER_NAME.fullmatch(p.name):
+                h.update(b"bg:" + _lstat_line(p))
     return h.hexdigest()[:32]
 
 

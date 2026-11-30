@@ -143,7 +143,9 @@ class StatusAndUsage(Base):
 
     def test_effective_theme_respects_sections_comments_and_priority(self):
         main = self.root / "etc/sddm.conf"
-        dropin = self.root / "etc/sddm.conf.d/zz-sumi"
+        parent = self.root / "etc/sddm.conf.d"
+        (parent / "theme.conf").rename(parent / "10-orbital.conf")
+        dropin = parent / "90-sumi"
         dropin.write_text("[Theme] # Ajuste local\nCurrent = sumi # Tema elegido\n")
         dropin.with_name(".zz-override.conf").write_text("[Theme]\nCurrent=orbital\n")
         main.write_text("[General]\nCurrent=orbital\n[ Theme ]\nCurrent=orbital\n")
@@ -155,6 +157,53 @@ class StatusAndUsage(Base):
         self.assertEqual(status["activeTheme"], "")
         self.assertEqual(status["decidedBy"], str(main))
         self.assertFalse(self.state.exists(), "solo lectura")
+
+    def test_ambiguous_dropins_are_unknown_until_overridden(self):
+        main = self.root / "etc/sddm.conf"
+        main.unlink()
+        (self.root / "etc/sddm.conf.d/Z.conf").write_text("[Theme]\nCurrent=sumi\n")
+        doc = self.ok("status")
+        self.assertIsNone(doc["activeTheme"])
+        self.assertIsNone(doc["active"])
+        self.assertFalse(doc["themeSelectionKnown"])
+        self.err("io", "activate")
+        self.assertFalse(main.exists())
+        main.write_bytes(b"\xef\xbb\xbf[Theme] # setup\nCurrent=sumi # chosen\n[Other]part]\nCurrent=maya\n")
+        doc = self.ok("status")
+        self.assertEqual(doc["activeTheme"], "sumi")
+        self.assertTrue(doc["active"])
+        self.assertEqual(doc["decidedBy"], str(main))
+
+    def test_custom_theme_dir_does_not_claim_the_packaged_theme(self):
+        main = self.root / "etc/sddm.conf"
+        main.write_text("[Theme]\nThemeDir=/srv/sddm\nCurrent=sumi\n")
+        doc = self.ok("status")
+        self.assertEqual((doc["activeTheme"], doc["themeDir"], doc["active"]), ("sumi", "/srv/sddm", False))
+        self.err("unsupported", "activate")
+        self.assertFalse((self.state / "state.json").exists())
+        directory = self.root / "srv/sddm"
+        directory.parent.mkdir()
+        directory.symlink_to(self.theme.parent, target_is_directory=True)
+        self.assertTrue(self.ok("status")["active"])
+        main.write_text("[Theme]\nThemeDir=relative/themes\nCurrent=sumi\n")
+        self.assertIsNone(self.ok("status")["active"])
+
+    def test_activation_preserves_bom_comments_and_unrelated_current(self):
+        main = self.root / "etc/sddm.conf"
+        before = b"\xef\xbb\xbf[Theme] # header\r\nCurrent=orbital # keep\r\n[Other]part]\r\nCurrent=other\r\n"
+        main.write_bytes(before)
+        self.ok("activate")
+        self.assertEqual(main.read_bytes(), before.replace(b"Current=orbital", b"Current=sumi"))
+        self.ok("deactivate")
+        self.assertEqual(main.read_bytes(), before)
+
+    def test_deactivate_can_restore_an_explicit_empty_theme_after_an_edit(self):
+        main = self.root / "etc/sddm.conf"
+        main.write_text("[Theme]\nCurrent=\n")
+        self.ok("activate")
+        main.write_bytes(main.read_bytes() + b"# later edit\n")
+        self.ok("deactivate")
+        self.assertEqual(main.read_bytes(), b"[Theme]\nCurrent=\n# later edit\n")
 
     def test_usage_and_refusals(self):
         self.assertEqual(self.helper("bogus", rc=2)["code"], "usage")
@@ -708,13 +757,14 @@ class Transactions(InProcess):
     def test_failed_activation_check_is_reverted(self):
         before = self.visible()
         # Tras escribir, el tema efectivo no es Sumi (como si otro archivo leído después ganara): se repone.
-        real = self.h.effective_theme
+        real = self.h.theme_selection
         calls = {"n": 0}
 
         def flaky():
             calls["n"] += 1
-            return ("maya", "late") if calls["n"] > 1 else real()
-        self.h.effective_theme = flaky
+            selection = real()
+            return self.h.sddm_config.Selection("maya", "late", selection.directory) if calls["n"] > 1 else selection
+        self.h.theme_selection = flaky
         d = self.err_h("io", "activate")
         self.assertTrue(d["reverted"])
         self.assertEqual(self.visible()["etc/sddm.conf"], before["etc/sddm.conf"])
@@ -915,6 +965,31 @@ def legacy_dir(state: Path, name: str, kind: str, when: float, files: dict[str, 
 class LegacyMigration(Base):
     def tree(self, d: Path) -> dict:
         return {str(p.relative_to(d)): p.read_bytes() for p in sorted(d.rglob("*")) if p.is_file()}
+
+    def test_migration_skips_nonfinite_and_out_of_range_times(self):
+        self.state.mkdir(parents=True, mode=0o700)
+        legacy_dir(self.state, "valid", "apply", 1000.0, {"theme.conf.user": radius_conf(20)})
+        for name, value in (("nan", float("nan")), ("overflow", 10 ** 400), ("range", 1e25)):
+            legacy_dir(self.state, name, "apply", value, {})
+        before = self.tree(self.state / "backups")
+        self.ok("reset")
+        doc = json.loads((self.state / "state.json").read_text())["migrated"]
+        self.assertEqual(doc["imported"], ["valid"])
+        self.assertEqual(set(doc["skipped"]), {"nan", "overflow", "range"})
+        self.assertEqual(self.tree(self.state / "backups"), before)
+        self.ok("rollback")
+        self.assertEqual((self.theme / "theme.conf.user").read_bytes(), radius_conf(20))
+
+    def test_future_state_cannot_be_replaced_via_explicit_recovery(self):
+        self.state.mkdir(parents=True, mode=0o700)
+        state_file = self.state / "state.json"
+        future = b'{"format": 3, "newField": true}\n'
+        state_file.write_bytes(future)
+        before = (self.root / "etc/sddm.conf").read_bytes()
+        self.err("invalid", "deactivate", "orbital")
+        self.assertEqual(state_file.read_bytes(), future)
+        self.assertEqual((self.root / "etc/sddm.conf").read_bytes(), before)
+        self.assertFalse(list(self.state.glob("state.json.damaged*")))
 
     def test_backups_from_065_become_the_initial_chain(self):
         import hashlib
@@ -1217,21 +1292,23 @@ class StorageBudget(InProcess):
         return sum(p.stat().st_size for p in (self.state / "blobs").iterdir())
 
     def test_budget_counts_unique_blocks(self):
-        size = len(self.img(0))
-        self.h.HISTORY_BUDGET = int(size * 2.5) + 8192
+        images = [self.img(i) for i in range(1, 6)]
+        # El tamaño de los PNG depende de zlib. Calcula el presupuesto con los bytes reales.
+        self.h.HISTORY_BUDGET = sum(map(len, images)) - min(map(len, images))
         pruned = []
-        for i in range(1, 6):                       # cinco wallpapers distintos: no caben
+        for i, img in enumerate(images, 1):        # cinco wallpapers distintos: no caben
             pruned += self.ok_h("apply", data=package(
-                f'[General]\nbackground="backgrounds/user.png"\nnotchRadius={20 + i}\n', self.img(i))).get("pruned", [])
+                f'[General]\nbackground="backgrounds/user.png"\nnotchRadius={20 + i}\n', img)).get("pruned", [])
         self.assertTrue(pruned)
         self.assertLessEqual(self.blob_bytes(), self.h.HISTORY_BUDGET)
         self.assertEqual(self.radius(), 25, "el estado activo nunca se poda")
         n = len(self.backups())
-        same = self.img(1)
+        same = images[-1]
+        self.h.HISTORY_BUDGET = self.blob_bytes() + 6 * (self.theme / "theme.conf.user").stat().st_size
         for r in range(30, 36):                     # el mismo wallpaper seis veces: cuenta una
             d = self.ok_h("apply", data=package(f'[General]\nbackground="backgrounds/user.png"\nnotchRadius={r}\n',
                                                 same))
-        self.assertGreaterEqual(len(self.backups()), n + 6 - 2, "deduplicado: casi nada que podar")
+        self.assertEqual(len(self.backups()), n + 6, "el wallpaper compartido no añade bytes")
         self.assertNotIn("warnings", d)
 
     def test_protected_data_over_budget_is_reported_not_deleted(self):
@@ -1389,13 +1466,14 @@ class OriginalAbsence(InProcess):
 
     def test_failed_activation_from_absent_removes_the_created_file(self):
         self.conf().unlink()
-        real = self.h.effective_theme
+        real = self.h.theme_selection
         calls = {"n": 0}
 
         def flaky():
             calls["n"] += 1
-            return ("maya", "x") if calls["n"] > 1 else real()
-        self.h.effective_theme = flaky
+            selection = real()
+            return self.h.sddm_config.Selection("maya", "x", selection.directory) if calls["n"] > 1 else selection
+        self.h.theme_selection = flaky
         d = self.err_h("io", "activate")
         self.assertTrue(d["reverted"])
         self.assertFalse(self.conf().exists(), "se repone la ausencia")
