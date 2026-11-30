@@ -1429,5 +1429,74 @@ class OriginalAbsence(InProcess):
         self.assertTrue(real.exists())
 
 
+
+# ── Fase D (M3): el avatar de otro usuario no puede bloquear la administración ─────────────────────────────────────
+AVATAR_GREETER = r"""#!/usr/bin/env python3
+# Greeter falso que, como el real con un .face.icon ilegible o corrupto, avisa desde Avatar.qml y llega a ready.
+import sys
+sys.path.insert(0, %(tools)r)
+from pathlib import Path
+from sumiconf import Schema, ini, probe
+theme = Path(sys.argv[sys.argv.index("--theme") + 1])
+conf = theme / "theme.conf.user"
+n = probe.expected_custom(Schema.load(), ini.parse(conf.read_text()) if conf.exists() else {})
+uri = theme.as_uri()
+print(f"{uri}/components/Avatar.qml:66:5: QML Image: Cannot open: file:///home/otro/.face.icon", flush=True)
+print(f"{uri}/components/Avatar.qml:66:5: QML Image: Error decoding: file:///var/lib/AccountsService/icons/otro: "
+      "Unable to read image data", flush=True)
+print("qml: sumi-sddm: ready users=2 sessions=1 primary=true clock=24h custom=%%d" %% n, flush=True)
+"""
+
+
+class AvatarWarnings(Base):
+    def setUp(self):
+        super().setUp()
+        g = self.t / "avatar-greeter"
+        g.write_text(AVATAR_GREETER % {"tools": str(ROOT / "tools")})
+        g.chmod(0o755)
+        self.avatar_env = dict(self.env, SUMI_SDDM_HELPER_PROBE=str(g))
+
+    def test_unloadable_avatars_do_not_block_apply_or_activate(self):
+        d = self.ok("apply", data=package("[General]\nnotchRadius=30\n"), env=self.avatar_env)
+        self.assertTrue(d["probe"]["ok"])
+        self.assertEqual(d["probe"]["avatarWarnings"], 2)
+        self.assertNotIn("otro", json.dumps(d["probe"]), "sin rutas: dirían de quién es cada avatar")
+        self.assertTrue(self.ok("activate", env=self.avatar_env)["changed"])
+        self.assertTrue(self.ok("rollback", env=self.avatar_env)["changed"])
+
+    def test_judge_keeps_real_problems(self):
+        from sumiconf import probe
+        uri = "file:///run/stage/sumi"
+        ready = "qml: sumi-sddm: ready users=2 sessions=1 primary=true clock=24h custom=0"
+        avatar = f"{uri}/components/Avatar.qml:66:5: QML Image: Cannot open: file:///home/x/.face.icon"
+        ok, problems, _ = probe.judge([avatar, ready], uri, 0)
+        self.assertEqual((ok, problems), (True, []))
+        self.assertEqual(probe.avatar_warnings([avatar, ready], uri), 1)
+        for bad in (f"{uri}/components/Background.qml:107:5: QML Image: Cannot open: file:///usr/share/x.png",
+                    f"{uri}/components/Avatar.qml:20: TypeError: Cannot read property 'x' of null",
+                    f"{uri}/components/Greeter.qml:3: module \"QtQuick.Effects\" is not installed",
+                    "file:///elsewhere/components/Avatar.qml:66:5: QML Image: Cannot open: file:///y"):
+            with self.subTest(bad=bad[:60]):
+                ok, problems, _ = probe.judge([avatar, bad, ready], uri, 0)
+                self.assertFalse(ok)
+                self.assertEqual(problems, [bad])
+        ok, problems, _ = probe.judge([avatar], uri, 0)
+        self.assertFalse(ok, "sin ready sigue siendo un fallo aunque sólo haya avisos de avatar")
+
+    def test_judge_ignores_virtual_keyboard_noise(self):
+        """Fase D.1: lo que Qt registra al cargar su teclado virtual (no es del tema) no bloquea la prueba previa."""
+        from sumiconf import probe
+        uri = "file:///run/stage/sumi"
+        ready = "qml: sumi-sddm: ready users=2 sessions=1 primary=true clock=24h custom=0"
+        noise = ["qt.qml.propertyCache.append: Member contentWidth of the object PopupList_QMLTYPE_56 overrides a member "
+                 "of the base object. Consider renaming it or adding final or override specifier",
+                 "qt.virtualkeyboard.hunspell: Hunspell dictionary is missing for \"en_US\". Search paths "
+                 "QList(\"/usr/share/qt6/qtvirtualkeyboard/hunspell\", \"/usr/share/hunspell\")"]
+        self.assertEqual(probe.judge(noise + [ready], uri, 0)[:2], (True, []))
+        # Pero un fallo del propio archivo del teclado sí cuenta.
+        bad = f"{uri}/components/VirtualKeyboard.qml:31: TypeError: Cannot read property 'visible' of null"
+        self.assertFalse(probe.judge(noise + [bad, ready], uri, 0)[0])
+
+
 if __name__ == "__main__":
     unittest.main()

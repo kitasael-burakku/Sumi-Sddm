@@ -852,6 +852,8 @@ def cmd_system_log(args) -> int:
             continue
         note = {"changedAfter": " (la configuración se aplicó después de este arranque: no se compara)",
                 "unknown": " (no se sabe cuándo se aplicó la configuración: no se compara)"}.get(g.get("config"), "")
+        if g.get("avatarWarnings"):
+            note += f" · {g['avatarWarnings']} avatar(es) no se pudieron cargar: se ven las iniciales"
         lines.append(f"{when} Sumi: {'OK' if g['ok'] else 'PROBLEMAS'} · {g['ready'] or 'sin ready'}{note}")
         lines += ["   ! " + pr for pr in g["problems"]]
     lines.append(f"inicios de sesión: {s['logins']['succeeded']} correctos, {s['logins']['failed']} fallidos"
@@ -999,13 +1001,26 @@ def cmd_gen(args) -> int:
 
 
 # ── Desarrollo ───────────────────────────────────────────────────────────────────────────
+def qml_import_dirs() -> list[str]:
+    """Directorios de módulos QML de Qt (QT_INSTALL_QML), más QML_IMPORT_PATH."""
+    dirs = [d for d in os.environ.get("QML_IMPORT_PATH", "").split(os.pathsep) if d]
+    try:
+        q = subprocess.run([qt_tool("qtpaths"), "--query", "QT_INSTALL_QML"], capture_output=True, text=True, timeout=10)
+        dirs.append(q.stdout.strip())
+    except (OSError, subprocess.SubprocessError, ConfigError):
+        pass
+    return dirs + ["/usr/lib/qt6/qml"]
+
+
 def qml_files(*dirs: Path) -> list[str]:
     return sorted(str(p) for d in dirs for p in d.rglob("*.qml"))
 
 
 def cmd_lint(_args) -> int:
     qmllint = qt_tool("qmllint")
-    files = [f for f in qml_files(THEME, ROOT / "tests", paths.HARNESS) if not f.endswith("/Main.qml")]
+    # tests/fixtures: entradas rotas a propósito (p. ej. un import que no existe, para simular un módulo ausente).
+    files = [f for f in qml_files(THEME, ROOT / "tests", paths.HARNESS)
+             if not f.endswith("/Main.qml") and "/tests/fixtures/" not in f]
     bad = []
     for f in files:  # uno a uno: con varios a la vez qmllint ha llegado a omitir avisos
         if subprocess.run([qmllint, "--max-warnings", "0", f]).returncode != 0:
@@ -1026,14 +1041,23 @@ def cmd_test(args) -> int:
         print("  " + line)
     failed |= p.returncode != 0
     runner = qt_tool("qmltestrunner")
+    # tests/qml-vk: el teclado virtual real, con su contexto de entrada (como el greeter X11 con
+    # InputMethod=qtvirtualkeyboard). Es opcional: sin el módulo, el tema no lo ofrece y estas pruebas no aplican.
+    vk_module = any((Path(d) / "QtQuick" / "VirtualKeyboard" / "qmldir").is_file() for d in qml_import_dirs())
     for backend in args.backend or list(BACKENDS):
-        print(f"── test (qml, {backend})")
-        p = subprocess.run([runner, "-input", str(ROOT / "tests" / "qml")], env=offscreen_env(backend),
-                           capture_output=True, text=True, timeout=600)
-        for line in (p.stdout + p.stderr).splitlines():
-            if line.startswith(("FAIL", "Totals", "   Loc", "   Actual", "   Expected")):
-                print("  " + line)
-        failed |= p.returncode != 0
+        suites = [("qml", {})]
+        if vk_module:
+            suites.append(("qml-vk", {"QT_IM_MODULE": "qtvirtualkeyboard"}))
+        else:
+            print(f"── test (qml-vk, {backend}): omitida, QtQuick.VirtualKeyboard no está instalado")
+        for suite, extra in suites:
+            print(f"── test ({suite}, {backend})")
+            p = subprocess.run([runner, "-input", str(ROOT / "tests" / suite)], env={**offscreen_env(backend), **extra},
+                               capture_output=True, text=True, timeout=600)
+            for line in (p.stdout + p.stderr).splitlines():
+                if line.startswith(("FAIL", "Totals", "   Loc", "   Actual", "   Expected")):
+                    print("  " + line)
+            failed |= p.returncode != 0
     print(f"test: {'FALLO' if failed else 'OK'}")
     return 1 if failed else 0
 

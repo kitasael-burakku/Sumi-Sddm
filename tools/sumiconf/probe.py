@@ -17,6 +17,14 @@ PROBLEMS = ("TypeError", "ReferenceError", "is not defined", "Cannot assign", "f
             "Fallback to embedded theme", "Unable to", "Cannot open", "is not installed")
 IGNORE_PREFIXES = ("Loading file://", "Loading theme configuration")
 CUSTOM_RE = re.compile(r"\bcustom=(\d+)\b")
+#: Una imagen de avatar que no carga (ilegible para `sddm`, corrupta, enorme, un directorio…): el greeter ya enseña las
+#: iniciales (Avatar.qml), así que no es un fallo del tema. Y cada usuario local controla su propio avatar: si contara
+#: como problema, cualquiera podría bloquear la prueba previa y con ella apply/activate/rollback (fase D, M3).
+AVATAR_IMAGE_RE = re.compile(r"/components/Avatar\.qml:\d+:\d+: QML Image: (Cannot open|Error decoding)\b")
+
+
+def avatar_image_failure(line: str, theme_uri: str) -> bool:
+    return theme_uri.rstrip("/") in line and AVATAR_IMAGE_RE.search(line) is not None
 
 
 def expected_custom(schema: Schema, raw: dict[str, str]) -> int:
@@ -24,11 +32,17 @@ def expected_custom(schema: Schema, raw: dict[str, str]) -> int:
     return sum(1 for k in schema.order if lenient(schema.keys[k], raw.get(k)) != schema.keys[k]["default"])
 
 
+def avatar_warnings(lines: list[str], theme_uri: str) -> int:
+    """Cuántos avatares no se pudieron cargar (sin rutas: dirían de quién es cada uno)."""
+    return sum(1 for l in lines if avatar_image_failure(l, theme_uri))
+
+
 def judge(lines: list[str], theme_uri: str, expect_custom: int | None) -> tuple[bool, list[str], str]:
-    """(correcto, problemas, línea ready). Un problema es un aviso QML del tema o un error conocido del greeter."""
+    """(correcto, problemas, línea ready). Un problema es un aviso QML del tema o un error conocido del greeter;
+    no lo es una imagen de avatar que no carga (ver AVATAR_IMAGE_RE; se cuenta aparte con avatar_warnings)."""
     problems = [l for l in lines
                 if (theme_uri in l or any(k in l for k in PROBLEMS)) and not l.startswith(IGNORE_PREFIXES)
-                and READY not in l]
+                and READY not in l and not avatar_image_failure(l, theme_uri)]
     ready = next((l for l in lines if READY in l), "")
     if not ready:
         problems.append("el tema no llegó a «sumi-sddm: ready»")

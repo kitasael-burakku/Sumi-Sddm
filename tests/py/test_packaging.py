@@ -30,6 +30,22 @@ class PackagingTest(unittest.TestCase):
         self.assertIn("license=('MIT' 'OFL-1.1')", text)
         self.assertTrue((ROOT / "LICENSE").is_file())
 
+    def test_virtual_keyboard_stays_optional(self):
+        """Fase D.1: sólo VirtualKeyboard.qml importa QtQuick.VirtualKeyboard, y nadie lo referencia de forma estática
+        (el Greeter lo crea con Qt.createComponent, que falla en silencio sin el módulo). Sin dependencia nueva."""
+        theme = ROOT / "theme" / "sumi"
+        importers = sorted(f.name for f in theme.rglob("*.qml")
+                           if re.search(r"^\s*import\s+QtQuick\.VirtualKeyboard\b", f.read_text(), re.M))
+        self.assertEqual(importers, ["VirtualKeyboard.qml"])
+        for f in theme.rglob("*.qml"):
+            if f.name != "VirtualKeyboard.qml":
+                with self.subTest(f=f.name):
+                    self.assertNotRegex(f.read_text(), r"^\s*VirtualKeyboard\s*\{", "uso estático: rompería sin el módulo")
+        greeter = (theme / "components" / "Greeter.qml").read_text()
+        self.assertIn('Qt.createComponent(keyboardSource)', greeter)
+        text = (ROOT / "packaging" / "arch" / "PKGBUILD").read_text()
+        self.assertNotIn("virtualkeyboard", text.lower(), "ni depends ni optdepends hasta la fase E")
+
 
 
 def build(pkgdir: Path, name: str) -> None:

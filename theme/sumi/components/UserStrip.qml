@@ -73,6 +73,7 @@ FocusScope {
         id: tile
         property string label: ""
         property string iconPath: ""
+        property string userName: ""
         property bool current: false
         property bool other: false
         signal picked
@@ -111,6 +112,7 @@ FocusScope {
                     size: root.style.px(root.style.avatarSize)
                     visible: !tile.other
                     source: tile.iconPath
+                    userName: tile.userName
                     label: tile.label
                     scale: tile.current ? 1 : 0.88
                     Behavior on scale {
@@ -191,6 +193,7 @@ FocusScope {
                     objectName: "userTile" + index
                     label: (model.realName ?? "") !== "" ? model.realName : (model.name ?? "")
                     iconPath: model.icon ?? ""
+                    userName: model.name ?? ""
                     current: !root.manualEntry && root.currentIndex === index
                     onPicked: root.selected(index, false)
                 }

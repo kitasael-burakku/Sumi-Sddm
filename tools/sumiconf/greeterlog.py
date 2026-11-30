@@ -129,7 +129,7 @@ def summarize(entries: list[dict], expect_custom: int | None, theme_name: str = 
         ok, problems, ready = probe.judge(lines, theme, check)
         runs.append({"pid": pid, "time": started, "theme": theme, "sumi": True, "ok": ok,
                      "ready": ready.strip(), "problems": problems[:10], "customChecked": check is not None,
-                     "config": config})
+                     "config": config, "avatarWarnings": probe.avatar_warnings(lines, theme)})
     sumi = [r for r in runs if r["sumi"]]
     return {"greeters": runs, "sumiOk": bool(sumi) and all(r["ok"] for r in sumi),
             "requests": dict(requests),

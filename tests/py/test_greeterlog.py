@@ -89,8 +89,8 @@ class GreeterLogTest(unittest.TestCase):
     def test_real_problems_are_still_problems_after_a_later_change(self):
         s = greeterlog.summarize([g(THEME, t=100), g(READY, t=100),
                                   g("file:///usr/share/sddm/themes/sumi/components/Greeter.qml:10: TypeError: x", t=100),
-                                  g("file:///usr/share/sddm/themes/sumi/components/Avatar.qml:66:5: QML Image: Cannot "
-                                    "open: file:///x", t=100)], 7, uid="960", config_time=160.0)
+                                  g("file:///usr/share/sddm/themes/sumi/components/Background.qml:107:5: QML Image: "
+                                    "Cannot open: file:///usr/share/x.png", t=100)], 7, uid="960", config_time=160.0)
         self.assertFalse(s["sumiOk"])
         probs = s["greeters"][0]["problems"]
         self.assertTrue(any("TypeError" in p for p in probs) and any("Cannot open" in p for p in probs))
@@ -110,6 +110,20 @@ class GreeterLogTest(unittest.TestCase):
             os.utime(d, (1000, 1000))                 # crearlo movió el del directorio: se fija de nuevo
             self.assertEqual(greeterlog.config_time(d), 2000)
         self.assertIsNone(greeterlog.config_time("/nonexistent/sumi"))
+
+    # ── Fase D (M3) ──
+    def test_unloadable_avatar_is_a_warning_not_a_problem(self):
+        avatar = ("file:///usr/share/sddm/themes/sumi/components/Avatar.qml:66:5: QML Image: Cannot open: "
+                  "file:///home/someone/.face.icon")
+        s = greeterlog.summarize([g(THEME), g(avatar), g(READY)], 7, uid="960", config_time=50)
+        run = s["greeters"][0]
+        self.assertTrue(s["sumiOk"])
+        self.assertEqual((run["problems"], run["avatarWarnings"]), ([], 1))
+        self.assertNotIn("someone", repr(s))
+        s = greeterlog.summarize([g(THEME), g(avatar), g(READY),
+                                  g("file:///usr/share/sddm/themes/sumi/components/Greeter.qml:10: TypeError: x")],
+                                 7, uid="960", config_time=50)
+        self.assertFalse(s["sumiOk"])
 
     def test_no_usernames_in_summary(self):
         s = greeterlog.summarize([g(THEME), g(READY), d('Authentication for user  "kitasa"  successful')], 7, uid="960")

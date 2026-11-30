@@ -16,6 +16,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "tools" / "sumi-sddm"
+sys.path.insert(0, str(ROOT / "tools"))
 
 FAKE_BUSCTL = r'''#!/usr/bin/env python3
 # AccountsService falso: guarda IconFile en STATE y copia el icono a ICONS, como el de verdad.
@@ -102,6 +103,32 @@ class AvatarTest(unittest.TestCase):
     def test_accounts_service_down(self):
         env = dict(self.env, FAKE_ACCOUNTS_DOWN="1")
         self.assertEqual(self.cli("info", rc=1, env=env)["code"], "missing")
+
+
+
+class SddmUsesPolicy(unittest.TestCase):
+    """Fase D: el tema sólo carga avatares de directorios de root; `sddmUses` dice eso, no lo que diga SDDM."""
+
+    def status_for(self, icon_path: str, readable: bool = True) -> dict:
+        from unittest import mock
+        from sumiconf import avatar
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.object(avatar, "user_object", return_value="/org/freedesktop/Accounts/User1000"), \
+                mock.patch.object(avatar, "icon_file", return_value=icon_path), \
+                mock.patch.object(avatar, "sddm_can_read", return_value=readable), \
+                mock.patch("pathlib.Path.is_file", return_value=True):
+            return avatar.status(Path(home))
+
+    def test_accountsservice_icon_is_used(self):
+        self.assertEqual(self.status_for("/var/lib/AccountsService/icons/kit")["sddmUses"],
+                         "/var/lib/AccountsService/icons/kit")
+
+    def test_anything_else_is_not(self):
+        for path in ("/home/kit/.face", "/home/kit/.face.icon", "/tmp/x.png",
+                     "/var/lib/AccountsService/icons-evil/kit"):
+            with self.subTest(path=path):
+                self.assertEqual(self.status_for(path)["sddmUses"], "")
+        self.assertEqual(self.status_for("/var/lib/AccountsService/icons/kit", readable=False)["sddmUses"], "")
 
 
 if __name__ == "__main__":

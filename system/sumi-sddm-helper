@@ -1051,7 +1051,8 @@ def run_probe(theme_dir: Path, conf_text: str | None) -> dict:
                 time.sleep(0.3)
             lines += j
         ok, problems, ready = probe.judge(lines, theme_dir.as_uri(), expect)
-        return {"ok": ok, "problems": problems[:10], "ready": ready.strip(), "expectCustom": expect}
+        return {"ok": ok, "problems": problems[:10], "ready": ready.strip(), "expectCustom": expect,
+                "avatarWarnings": probe.avatar_warnings(lines, theme_dir.as_uri())}
     finally:
         shutil.rmtree(runtime, ignore_errors=True)
 

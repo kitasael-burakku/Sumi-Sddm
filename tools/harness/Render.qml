@@ -91,6 +91,10 @@ Window {
             backend: mockBackend,
             keyboardState: kb,
             primary: win.opts.scenario !== "secondary",
+            // Una pantalla secundaria sólo existe si hay otra: con una, el greeter enseña siempre el formulario (L8).
+            screenCount: win.opts.scenario === "secondary" ? 2 : 1,
+            // Sin teclado virtual: la vista previa nunca lo enseña, y cargar el módulo sólo añadiría ruido al registro.
+            keyboardSource: "",
             cfg: Object.assign({ "animations": "false" },
                                win.opts.scenario === "secondary" ? { "multiMonitor": "primary" } : {},
                                win.opts.config)

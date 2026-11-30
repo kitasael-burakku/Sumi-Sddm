@@ -5,6 +5,10 @@ sirve cuando el `$HOME` no deja pasar a otros (el usuario `sddm` no puede ni com
 el sitio estándar: AccountsService (`org.freedesktop.Accounts.User.SetIconFile`) deja a cada usuario cambiar SU
 avatar (polkit `change-own-user-data`, sin contraseña) y guarda una copia que `sddm` puede leer. AccountsService
 rechaza archivos grandes, así que la CLI manda un PNG cuadrado ya recortado.
+
+Desde la fase D, el tema Sumi sólo carga avatares de directorios de root (AccountsService y /usr/share): un
+`~/.face.icon`, aunque SDDM lo ofrezca, se sustituye por el icono de AccountsService del usuario o por las iniciales
+(un FIFO o un archivo roto ahí bloqueaba la carga de todas las imágenes del greeter).
 """
 from __future__ import annotations
 
@@ -93,11 +97,9 @@ def status(home: Path | None = None) -> dict:
     out = {"iconFile": icon, "exists": bool(p and p.is_file()),
            "readableBySddm": bool(p and sddm_can_read(p)),
            "faceIcon": face.exists(), "homeOpenToOthers": home_open}
-    # Qué usará SDDM: ~/.face.icon sólo si `sddm` puede llegar a él; si no, AccountsService; si no, el genérico.
-    if out["faceIcon"] and home_open and sddm_can_read(face):
-        out["sddmUses"] = str(face)
-    elif out["readableBySddm"]:
-        out["sddmUses"] = icon
-    else:
-        out["sddmUses"] = ""
+    # Qué enseñará el tema: sólo imágenes de directorios de root (fase D). ~/.face.icon lo controla cada usuario y un
+    # FIFO ahí bloquea la carga de todas las imágenes del greeter, así que Sumi usa el icono de AccountsService (el que
+    # escribe `avatar set`) o, si no, las iniciales. `faceIcon` sigue informando de si existe.
+    under_icons = bool(p) and str(p).startswith(str(ICONS) + "/")
+    out["sddmUses"] = icon if out["readableBySddm"] and under_icons else ""
     return out

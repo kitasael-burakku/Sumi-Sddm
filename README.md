@@ -15,7 +15,8 @@ en el borde superior de la pantalla: está recogido mientras no lo usas y se des
   contraseña. Intro inicia sesión.
 - **Todo a mano, sin ventanas.** Sesión (Hyprland, Plasma…), reiniciar y apagar viven dentro de Login Edge.
   Apagar y reiniciar piden confirmación, y *Cancelar* tiene el foco por defecto.
-- **Varios usuarios**, con avatar o iniciales, y un selector en la parte inferior.
+- **Varios usuarios**, con avatar o iniciales, y un selector en la parte inferior. El avatar es el de AccountsService
+  (`sumi-sddm avatar set` o Sumi Settings); `~/.face.icon` no se usa.
 - **Muy configurable** (41 opciones): fondo o wallpaper con desenfoque, colores, tipografía, escala, tamaño de
   Login Edge, formato del reloj, animaciones, varios monitores… Lista completa en [docs/CONFIG.md](docs/CONFIG.md).
 - **Una configuración rota nunca te deja fuera.** Al configurar se valida todo de forma estricta. En la pantalla
@@ -31,6 +32,7 @@ en el borde superior de la pantalla: está recogido mientras no lo usas y se des
 - SDDM ≥ 0.21 con el greeter de **Qt 6** (`sddm-greeter-qt6`).
 - `qt6-declarative`, `python`, `polkit`, `util-linux`, `systemd`.
 - Opcional: `qt6-imageformats`, para wallpapers en WebP.
+- Opcional: `qt6-virtualkeyboard`, para el teclado en pantalla (ver [Teclado](#teclado)).
 - Opcional, sólo para la ventana de ajustes: `pyside6`.
 
 El paquete está pensado para **Arch Linux y derivadas** (CachyOS, EndeavourOS…). Si usas otra distribución,
@@ -133,12 +135,19 @@ avisa y recarga en vez de pisarlo.
 | | Intro / Espacio / ↓ | la despliega |
 | Campo de contraseña | Intro | iniciar sesión |
 | | Esc | borra lo escrito; con el campo vacío, recoge Login Edge |
-| Cualquier sitio | Tab / Mayús+Tab | contraseña → sesión → reiniciar → apagar → usuarios |
+| Cualquier sitio | Tab / Mayús+Tab | contraseña → sesión → (teclado en pantalla) → reiniciar → apagar → usuarios |
 | Selector de usuarios | ← / → | cambia de usuario (borra la contraseña escrita) |
 | | Intro / Espacio | vuelve al campo |
 | | cualquier carácter | lo escribe en la contraseña |
 | Lista de sesiones | ↑ / ↓, Intro | elegir · Esc: volver sin cambiar |
 | Confirmación de energía | ← / →, Intro | Cancelar tiene el foco por defecto · Esc: cancelar |
+
+**Teclado en pantalla.** Si SDDM usa el teclado virtual de Qt (`InputMethod=qtvirtualkeyboard`, lo que trae CachyOS)
+y `qt6-virtualkeyboard` está instalado, Login Edge muestra un botón de teclado junto a la sesión. El teclado está
+oculto por defecto, no se abre al enfocar la contraseña y se cierra con el mismo botón, con su tecla de ocultar o al
+recoger Login Edge; mientras está abierto, la tira de usuarios y el reloj se apartan (o se ocultan si no caben).
+Sin ese módulo o con `InputMethod` vacío no hay botón y nada cambia. Sumi no modifica la configuración de SDDM. En el
+greeter Wayland de SDDM, `InputMethod` no se aplica, así que el botón no aparece.
 
 ## Integración con Sumi Shell
 
@@ -193,7 +202,7 @@ system/                    helper privilegiado (pkexec) y su acción de polkit
 editor/                    Sumi Settings (PySide6 + Qt Quick Controls): componentes QML y backend de la CLI
 packaging/arch/            PKGBUILD dividido: sumi-sddm (tema, helper, CLI) y sumi-sddm-editor; no activa nada
 integration/sumi-shell/    página Login screen para los ajustes de Sumi Shell
-tests/                     pruebas Python y QML, y casos compartidos entre ambos
+tests/                     pruebas Python y QML (qml-vk: el teclado virtual real), y casos compartidos entre ambos
 docs/                      configuración, contrato JSON, recuperación e informes de cada fase del desarrollo
 ```
 

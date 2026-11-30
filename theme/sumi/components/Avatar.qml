@@ -3,7 +3,13 @@ import QtQuick.Effects
 
 /*
  * Avatar circular. Muestra iniciales si no hay imagen, si la imagen es la genérica de SDDM
- * (`…/faces/.face.icon`) o si falla al cargar. Con RHI, la máscara es un MultiEffect; con el
+ * (`…/faces/.face.icon`) o si falla al cargar.
+ *
+ * Sólo se cargan imágenes de directorios de root (`trustedDirs`: AccountsService y /usr/share, donde está FacesDir).
+ * SDDM puede dar `~/.face.icon`, que controla cada usuario: un FIFO ahí bloquea el único hilo de carga de imágenes
+ * del greeter y ni el wallpaper ni los demás avatares llegan a cargarse (fase D, confirmado en una VM). En su lugar
+ * se prueba el icono de AccountsService del usuario (lo que escriben `sumi-sddm avatar set` y Sumi Settings) y, si
+ * no hay, las iniciales. Con RHI, la máscara es un MultiEffect; con el
  * renderizador software (sin MultiEffect) un Canvas dibuja la imagen dentro de un círculo
  * (`clip` de un Rectangle sólo recorta al rectángulo: el radio no cuenta).
  */
@@ -12,14 +18,41 @@ Item {
 
     required property Style style
     property string source: ""
+    /** Nombre de usuario (login): para buscar su icono de AccountsService si `source` no es de confianza. */
+    property string userName: ""
     /** Nombre visible, para las iniciales y el color de reserva. */
     property string label: ""
+    /** Directorios de root de los que se cargan imágenes (las pruebas añaden el de sus fixtures). */
+    property var trustedDirs: ["/var/lib/AccountsService/icons/", "/usr/share/"]
+
+    /**
+     * Ruta absoluta, ya normalizada y dentro de un directorio de confianza. Sólo caracteres corrientes: la imagen se
+     * carga como `file://` + ruta y Qt DECODIFICA los escapes al abrirla (comprobado en Qt 6.12: `/usr/share/%2e%2e/…`
+     * abre un archivo fuera de /usr/share), así que `%` no puede pasar; `?` y `#` cortarían la URL. Tampoco segmentos
+     * `.`, `..` ni vacíos (fase D.1).
+     */
+    function trusted(path) {
+        if (!/^\/[A-Za-z0-9 _.,@+=:~-]+(\/[A-Za-z0-9 _.,@+=:~-]+)*$/.test(path))
+            return false;
+        if (path.split("/").some(seg => seg === "." || seg === ".."))
+            return false;
+        return trustedDirs.some(dir => path.startsWith(dir));
+    }
+    /** Ruta local de la imagen que se cargará ("" = iniciales). */
+    readonly property string imagePath: {
+        const p = source.startsWith("file://") ? source.slice(7) : source;
+        if (p !== "" && trusted(p))
+            return p;
+        if (/^[a-z_][a-z0-9_.-]{0,31}$/.test(userName))
+            return trustedDirs[0] + userName;     // el icono de AccountsService, de root
+        return "";
+    }
     property real size: 64
 
     implicitWidth: size
     implicitHeight: size
 
-    readonly property bool genericFace: source === "" || /\/faces\/\.face\.icon$/.test(source)
+    readonly property bool genericFace: imagePath === "" || /\/faces\/\.face\.icon$/.test(imagePath)
     readonly property bool showingImage: !genericFace && img.status === Image.Ready
 
     readonly property string initials: {
@@ -66,14 +99,16 @@ Item {
     Image {
         id: img
         anchors.fill: parent
-        source: root.genericFace ? "" : (root.source.startsWith("/") ? "file://" + root.source : root.source)
+        source: root.genericFace ? "" : "file://" + root.imagePath
         sourceSize.width: Math.ceil(root.size * 2)
         sourceSize.height: Math.ceil(root.size * 2)
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         smooth: true
         visible: false
-        layer.enabled: root.showingImage && !root.style.softwareRenderer
+        // La capa no depende del estado de carga: al cambiar de tamaño en caliente la imagen se vuelve a decodificar
+        // (Loading → Ready) y, si la capa se apagaba y encendía, el MultiEffect se quedaba sin contenido (fase D, D4).
+        layer.enabled: !root.genericFace && !root.style.softwareRenderer
     }
 
     Rectangle {

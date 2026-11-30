@@ -28,6 +28,10 @@ FocusScope {
     property var keyboardState: null
     property var cfg: null
     property bool primary: true
+    /** Pantallas que ve el greeter. Con una sola, el inicio de sesión está siempre en ella (fase D, L8). */
+    // qmllint disable missing-property
+    property int screenCount: Qt.application.screens.length  // existe en ejecución (QQuickApplication); qmllint no lo conoce
+    // qmllint enable missing-property
 
     // ── Estado (público: lo leen las pruebas) ───────────────────────────────────────────
     property int userIndex: -1
@@ -44,10 +48,59 @@ FocusScope {
     property string pendingPower: ""
     /** true cuando init() eligió usuario y sesión iniciales. */
     property bool ready: false
+    /**
+     * Hay un `login` enviado al que SDDM aún no ha respondido (dura más que el timeout de la interfaz). SDDM 0.21
+     * descarta en silencio otro `login` mientras una autenticación sigue en curso («Existing authentication ongoing,
+     * aborting»), así que reenviar no serviría: se espera a su respuesta (fase D, L7).
+     */
+    property bool attemptPending: false
+    /** Avisos de PAM recibidos durante el intento en curso (p. ej. la cuenta bloqueada por faillock). */
+    property string attemptInfo: ""
+
+    // ── Teclado virtual (opcional, fase D.1) ────────────────────────────────────────────
+    /**
+     * Componente del teclado (VirtualKeyboard.qml, el único archivo que importa QtQuick.VirtualKeyboard). Si el módulo
+     * no está instalado, `Qt.createComponent` falla EN SILENCIO (sin avisos en el registro: comprobado en Qt 6.12) y
+     * el greeter sigue sin teclado ni botón. Interno; las pruebas lo cambian por dobles y la vista previa lo deja
+     * vacío (sin teclado: ni lo necesita ni carga el módulo).
+     */
+    property url keyboardSource: Qt.resolvedUrl("VirtualKeyboard.qml")
+    readonly property Component keyboardComponent: {
+        if (!keyboardLoader.active || keyboardSource.toString() === "")
+            return null;
+        const c = Qt.createComponent(keyboardSource);
+        return c.status === Component.Ready ? c : null;
+    }
+    /** El usuario lo abrió con el botón de Login Edge. Oculto por defecto: enfocar un campo no lo abre. */
+    property bool keyboardRequested: false
+    /** Hay teclado utilizable: el módulo cargó y el contexto de entrada de Qt es el suyo (no con InputMethod vacío). */
+    // qmllint disable missing-property
+    readonly property bool keyboardAvailable: keyboardDock.panel !== null && !!keyboardDock.panel.usable
+    // qmllint enable missing-property
+    /** Proporción ancho/alto del panel (estilo por defecto de Qt: 2560×800); se mide al cargarlo. */
+    property real keyboardAspect: 3.2
+    /** Alto máximo: como mucho el 40 % de la pantalla, y nunca encima de Login Edge desplegado. */
+    readonly property real keyboardMaxHeight: Math.min(height * 0.4, height - formBottom - st.px(16))
+    readonly property real keyboardWidth: Math.max(0, Math.min(width, keyboardMaxHeight * keyboardAspect))
+    /** Con menos de esto las teclas no se pueden pulsar: en pantallas diminutas con escala alta no se ofrece. */
+    readonly property bool keyboardFits: keyboardMaxHeight >= 140
+    /** Para escribir hace falta un campo: no con un usuario sin contraseña. */
+    readonly property bool keyboardUseful: needsPassword || manualEntry
+    /** En pantalla ahora mismo: sólo con la página de inicio de sesión de Login Edge desplegada. */
+    readonly property bool keyboardShown: keyboardRequested && keyboardAvailable && keyboardFits && keyboardUseful
+                                          && root.Window.active && loginUi && notchMode === "expanded"
+    /** Borde superior del teclado (la altura de la pantalla si no se ve): el resto de la disposición queda encima. */
+    readonly property real keyboardTop: keyboardShown ? height - keyboardDock.height : height
+    /** Borde inferior de Login Edge con la página de inicio de sesión (su tamaño final, no el animado). */
+    readonly property real formBottom: loginPage.implicitHeight + st.px(36)
+    /** Borde superior de la tira de usuarios (su posición final). */
+    readonly property real stripTop: keyboardTop - st.px(st.userStripMargin) - strip.implicitHeight
 
     readonly property alias style: st
     readonly property alias background: bg
-    readonly property bool loginUi: primary || st.multiMonitor === "all"
+    // Con `multiMonitor: primary`, sólo la principal; pero si SDDM no marca ninguna (o la marca tarde) y sólo hay una
+    // pantalla, el formulario no puede desaparecer de todas.
+    readonly property bool loginUi: primary || st.multiMonitor === "all" || screenCount <= 1
 
     Style {
         id: st
@@ -153,8 +206,14 @@ FocusScope {
         // Sólo recuentos: nada de nombres ni datos sensibles en el registro.
         console.info("sumi-sddm: ready users=" + userCount + " sessions=" + sessionCount + " primary=" + primary + " clock=" + (st.clock24h ? "24h" : "12h") + " custom=" + st.customCount());
         ready = true;
+        claimTimer.restart();
     }
-    Component.onCompleted: Qt.callLater(init)
+    Component.onCompleted: {
+        // SDDM puede actualizar el recuento antes de destruir una vista secundaria. Se elige al crearla para
+        // que esa vista no registre otro InputContext al quedar una sola pantalla.
+        keyboardLoader.active = ownsKeyboard;
+        Qt.callLater(init);
+    }
 
     Connections {
         target: userList
@@ -210,11 +269,21 @@ FocusScope {
         if (authState === "failed")
             authState = "idle";
         pendingPower = "";
+        keyboardRequested = false;  // se cierra con Login Edge (también por inactividad)
         notchMode = "compact";
         root.forceActiveFocus();
     }
+    /** Botón de Login Edge: abre o cierra el teclado virtual, y deja el foco en el campo (allí van sus teclas). */
+    function toggleKeyboard() {
+        if (!keyboardAvailable || !loginUi)
+            return;
+        if (!fieldHasFocus())
+            focusField();
+        keyboardRequested = !keyboardRequested;
+    }
     function selectUser(index, keepFocus) {
-        if (busy)
+        // Con un intento pendiente en SDDM, su respuesta tardía sería para ese usuario y esa sesión: no se cambian.
+        if (busy || attemptPending)
             return;
         if (index === -1) {
             if (!manualAllowed && userCount > 0 && st.manualUser === "never")
@@ -261,19 +330,32 @@ FocusScope {
             passwordField.input.forceActiveFocus();
             return;
         }
+        if (attemptPending) {
+            // El intento anterior sigue abierto en SDDM: otro `login` se perdería sin respuesta.
+            showMessage("Still waiting for the login service to answer the previous attempt", "info");
+            return;
+        }
         clearMessage();
+        attemptInfo = "";
+        attemptPending = true;
         authState = "authenticating";
         authTimer.restart();
         try {
             backend.login(login, needsPassword ? passwordField.text : "", sessionIndex);
         } catch (e) {
             authTimer.stop();
+            attemptPending = false;
             authState = "idle";
             showMessage("The login service is unavailable", "error");
         }
     }
+    /** Un aviso de PAM que dice más que el genérico «Authentication failure» (que SDDM envía en cada fallo). */
+    function meaningfulInfo(text) {
+        const t = String(text || "").trim();
+        return t !== "" && !/^authentication failure\.?$/i.test(t);
+    }
     function openSessions() {
-        if (busy || !loginUi)
+        if (busy || attemptPending || !loginUi)
             return;
         notchMode = "sessions";
         sessionView.currentIndex = Math.max(0, Math.min(sessionIndex, sessionCount - 1));
@@ -333,23 +415,33 @@ FocusScope {
         target: root.backend
         ignoreUnknownSignals: true
         function onLoginFailed() {
+            // SDDM 0.21 envía LoginFailed dos veces por intento fallido: la segunda no debe repetir nada.
+            if (!root.attemptPending && root.authState === "failed")
+                return;
             authTimer.stop();
+            root.attemptPending = false;
             root.authState = "failed";
             root.wipe();
-            root.showMessage(root.manualEntry ? "Incorrect user name or password" : "Incorrect password", "error");
+            // Si PAM explicó el motivo (cuenta bloqueada, caducada…), eso, no «contraseña incorrecta».
+            root.showMessage(root.meaningfulInfo(root.attemptInfo) ? root.attemptInfo
+                             : root.manualEntry ? "Incorrect user name or password" : "Incorrect password", "error");
             shake.restart();
             if (root.notchMode !== "expanded")
                 root.notchMode = "expanded";
             root.focusField();
         }
         function onLoginSucceeded() {
+            root.attemptPending = false;
             root.authState = "succeeded";
             root.wipe();
             root.clearMessage();
             authTimer.restart();
         }
         function onInformationMessage(message) {
-            root.showMessage(root.sanitize(message), "info");
+            const text = root.sanitize(message);
+            if (root.attemptPending && root.meaningfulInfo(text))
+                root.attemptInfo = root.sanitize(root.attemptInfo === "" ? text : root.attemptInfo + " " + text);
+            root.showMessage(text, "info");
         }
     }
 
@@ -358,8 +450,10 @@ FocusScope {
         interval: st.authTimeout * 1000
         onTriggered: {
             if (root.authState === "authenticating") {
+                // SDDM no contestó, pero el intento SIGUE abierto en él (no se puede cancelar desde el tema): no se dice
+                // que haya terminado ni se invita a reintentar. Su respuesta, cuando llegue, se aplica (fase D.1).
                 root.authState = "idle";
-                root.showMessage("No response from the login service. Try again.", "error");
+                root.showMessage("The login service hasn't answered yet. Your attempt is still pending.", "info");
                 root.focusField();
             } else if (root.authState === "succeeded") {
                 // SDDM debería haber cerrado el greeter; si sigue aquí, devolver el control.
@@ -381,12 +475,90 @@ FocusScope {
     }
 
     onNotchModeChanged: poke()
+
+    // Teclado virtual: Qt sólo lo activa con un campo enfocado y tras `InputMethod.show()`. Al ocultarlo (botón,
+    // Login Edge recogido, otra página) se le dice a Qt que lo esconda. Nada de esto se ejecuta si no está disponible.
+    onKeyboardShownChanged: {
+        if (keyboardShown) {
+            if (!fieldHasFocus())
+                focusField();
+            InputMethod.show();
+        } else if (keyboardAvailable && root.Window.active) {
+            InputMethod.hide();
+        }
+    }
+    onBusyChanged: {
+        // Fin de la espera (fallo o tiempo agotado): el campo vuelve a ser editable y Qt necesita que se le pida otra vez.
+        if (!busy && keyboardShown)
+            Qt.callLater(() => {
+                if (root.keyboardShown && root.fieldHasFocus())
+                    InputMethod.show();
+            });
+    }
+    function fieldHasFocus() {
+        return passwordField.input.activeFocus || usernameField.input.activeFocus;
+    }
+    Connections {
+        target: InputMethod
+        enabled: root.keyboardShown
+        function onVisibleChanged() {
+            // Qt lo escondió con el foco aún en un campo editable: fue la tecla de ocultar del propio teclado, así que el
+            // usuario lo cerró. Si el foco se fue a un botón, o el campo pasó a sólo lectura mientras SDDM responde, se
+            // queda pedido y vuelve con el campo.
+            if (!InputMethod.visible)
+                Qt.callLater(() => {
+                    if (root.keyboardShown && !InputMethod.visible && root.fieldHasFocus() && !root.busy)
+                        root.keyboardRequested = false;
+                });
+        }
+    }
+    Connections {
+        target: passwordField.input
+        enabled: root.keyboardShown
+        function onActiveFocusChanged() {
+            if (passwordField.input.activeFocus)
+                InputMethod.show();
+        }
+    }
+    Connections {
+        target: usernameField.input
+        enabled: root.keyboardShown
+        function onActiveFocusChanged() {
+            if (usernameField.input.activeFocus)
+                InputMethod.show();
+        }
+    }
     Connections {
         target: root.Window.window
         ignoreUnknownSignals: true
         function onActiveFocusItemChanged() {
             root.poke();
         }
+        function onActiveChanged() {
+            // Con multiMonitor=primary ninguna otra ventana tiene formulario: si pierde el teclado, lo recupera.
+            if (root.Window.window && !root.Window.window.active && root.ownsKeyboard && st.multiMonitor === "primary")
+                claimTimer.restart();
+        }
+    }
+
+    // ── Teclado entre pantallas (fase D.1) ──────────────────────────────────────────────
+    // SDDM crea una ventana por pantalla y, en X11 (sin gestor de ventanas), activa la que quiere: en la VM, la de la
+    // pantalla secundaria, también la que aparece al conectar un monitor. Las teclas (físicas y del teclado virtual)
+    // iban a esa ventana aunque se hubiera pulsado en otra, y con multiMonitor=primary no tiene formulario.
+    /** Esta ventana debe recibir el teclado: la principal con el formulario, o la única pantalla. */
+    readonly property bool ownsKeyboard: loginUi && (primary || screenCount <= 1)
+    function activateWindow() {
+        const w = root.Window.window;
+        if (w && !w.active)
+            w.requestActivate();
+    }
+    onScreenCountChanged: claimTimer.restart()
+    onOwnsKeyboardChanged: claimTimer.restart()
+    Timer {
+        id: claimTimer
+        // Después de que SDDM active la suya (también tras conectar una pantalla).
+        interval: 250
+        onTriggered: if (root.ready && root.ownsKeyboard) root.activateWindow()
     }
 
     // Teclas que nadie más consumió. Compacta: escribir o Intro la expanden.
@@ -435,9 +607,18 @@ FocusScope {
         width: Math.min(root.width - 2 * margin, st.px(900) * st.clockScale)
         align: atLeft ? Text.AlignLeft : atRight ? Text.AlignRight : Text.AlignHCenter
         x: (atLeft ? margin : atRight ? root.width - width - margin : (root.width - width) / 2) + st.px(st.clockOffsetX)
-        y: (st.clockPosition === "center"
-            ? Math.max(root.height * 0.2, (notch.visible ? notch.height : 0) + st.px(40))
-            : st.clockPosition.startsWith("top") ? margin : root.height - implicitHeight - margin) + st.px(st.clockOffsetY)
+        // Nunca por debajo del borde: con una escala alta en una pantalla pequeña, Login Edge desplegado empujaría el
+        // reloj fuera (fase D, D4). Con el teclado virtual abierto, tampoco por debajo de él ni de la tira de usuarios.
+        readonly property real floor: !root.keyboardShown ? root.height
+                                      : (strip.visible ? root.stripTop : root.keyboardTop) - st.px(16)
+        y: Math.min(floor - implicitHeight,
+                    (st.clockPosition === "center"
+                     ? Math.max(root.height * 0.2, (notch.visible ? notch.height : 0) + st.px(40))
+                     : st.clockPosition.startsWith("top") ? margin : root.height - implicitHeight - margin)
+                    + st.px(st.clockOffsetY))
+        // Si así queda encima de Login Edge (pantallas bajas), se oculta mientras el teclado está abierto.
+        readonly property bool underNotch: x < notch.x + notch.width && x + width > notch.x
+        visible: !root.keyboardShown || !underNotch || y >= root.formBottom + st.px(8)
         Behavior on y {
             NumberAnimation {
                 duration: st.dur(460)
@@ -452,18 +633,20 @@ FocusScope {
         id: strip
         objectName: "userStrip"
         style: st
+        // Con el teclado virtual abierto va encima de él; si no cabe bajo Login Edge, se oculta hasta cerrarlo.
         visible: root.loginUi && st.userStrip !== "never"
                  && (root.userCount > 1 || (root.userCount === 1 && (st.userStrip === "always" || showOther)))
+                 && (!root.keyboardShown || root.stripTop >= root.formBottom + st.px(8))
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: st.px(st.userStripMargin)
+        anchors.bottomMargin: st.px(st.userStripMargin) + (root.height - root.keyboardTop)
         width: root.width - st.px(64)
         model: root.users
         count: root.userCount
         currentIndex: root.userIndex
         manualEntry: root.manualEntry
         showOther: root.userCount > 0 && root.manualAllowed
-        locked: root.busy
+        locked: root.busy || root.attemptPending
         onSelected: (index, fromKeyboard) => root.selectUser(index, fromKeyboard)
         onActivated: root.expand()
         onTyped: text => {
@@ -484,12 +667,16 @@ FocusScope {
         y: 0
 
         readonly property real pad: st.px(20)
-        readonly property real contentWidth: st.px(st.notchExpandedWidth) - 2 * pad
+        // Nunca más ancho que la pantalla (con sus hombros y un margen): con uiScale y anchuras altas en una pantalla
+        // estrecha o vertical, los bordes del campo y los botones de energía quedarían fuera (fase D, L8/D4).
+        readonly property real maxBodyWidth: Math.max(st.px(120), root.width - 2 * shoulder - 2 * st.px(8))
+        readonly property real contentWidth: Math.min(st.px(st.notchExpandedWidth), maxBodyWidth) - 2 * pad
         readonly property Item activePage: root.notchMode === "sessions" ? sessionsPage
                                          : root.notchMode === "confirm" ? confirmPage
                                          : root.notchMode === "expanded" ? loginPage : null
 
-        bodyWidth: root.notchMode === "compact" ? st.px(st.notchCompactWidth) : st.px(st.notchExpandedWidth)
+        bodyWidth: Math.min(maxBodyWidth, root.notchMode === "compact" ? st.px(st.notchCompactWidth)
+                                                                      : st.px(st.notchExpandedWidth))
         bodyHeight: activePage ? activePage.implicitHeight + st.px(16) + st.px(20) : st.px(st.notchCompactHeight)
 
         MouseArea {
@@ -576,6 +763,7 @@ FocusScope {
                 InputField {
                     id: usernameField
                     objectName: "usernameField"
+                    virtualKeyboardDock: keyboardDock
                     style: st
                     width: parent.width
                     visible: root.manualEntry
@@ -599,6 +787,7 @@ FocusScope {
                 InputField {
                     id: passwordField
                     objectName: "passwordField"
+                    virtualKeyboardDock: keyboardDock
                     style: st
                     width: parent.width
                     visible: root.needsPassword
@@ -705,11 +894,29 @@ FocusScope {
                         icon: "monitor"
                         chevron: true
                         text: root.sessionCount > 0 ? root.sessionName : "No sessions"
-                        maxWidth: parent.width - powerRow.width - st.px(16)
+                        maxWidth: parent.width - powerRow.width - (keyboardButton.visible ? keyboardButton.width + st.px(8) : 0)
+                                  - st.px(16)
                         minWidth: st.px(80)
-                        enabled: root.sessionCount > 0 && !root.busy
+                        enabled: root.sessionCount > 0 && !root.busy && !root.attemptPending
                         onClicked: root.openSessions()
                         Accessible.name: "Session: " + text
+                    }
+
+                    // Teclado virtual: sólo si es utilizable aquí (módulo presente y InputMethod=qtvirtualkeyboard).
+                    IconButton {
+                        id: keyboardButton
+                        objectName: "keyboardButton"
+                        style: st
+                        size: st.px(32)
+                        anchors.left: sessionButton.right
+                        anchors.leftMargin: st.px(8)
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: root.keyboardAvailable && root.keyboardFits && root.keyboardUseful
+                        icon: "keyboard"
+                        label: root.keyboardShown ? "Hide on-screen keyboard" : "Show on-screen keyboard"
+                        fill: root.keyboardShown ? Qt.rgba(st.accent.r, st.accent.g, st.accent.b, 0.22) : st.field
+                        tint: root.keyboardShown ? st.accent : st.text
+                        onClicked: root.toggleKeyboard()
                     }
 
                     Row {
@@ -926,6 +1133,73 @@ FocusScope {
                     }
                 }
             }
+        }
+    }
+
+    // Pulsar en una pantalla con formulario le da el teclado (sin quitarle el clic a nadie: PointHandler sólo observa).
+    Item {
+        anchors.fill: parent
+        z: 1000
+        PointHandler {
+            onActiveChanged: if (active && root.loginUi) root.activateWindow()
+        }
+    }
+
+    // ── Teclado virtual ─────────────────────────────────────────────────────────────────
+    // Cada vista reserva su propio espacio. El único panel de Qt se mueve al espacio del campo enfocado.
+    Item {
+        id: keyboardDock
+        objectName: "keyboardDock"
+        z: 10
+        property Item panel: null
+        readonly property bool panelRequested: visible && root.Window.active
+        width: root.keyboardWidth
+        height: panel ? panel.implicitHeight : 0
+        x: (root.width - width) / 2
+        y: root.keyboardShown ? root.height - height : root.height
+        visible: root.keyboardShown || y < root.height - 0.5
+        onPanelChanged: Qt.callLater(measure)
+        onHeightChanged: Qt.callLater(measure)
+        function measure() {
+            // Fuera del enlace y diferido: el alto sale del ancho, y medir dentro de la misma pasada cerraría el ciclo.
+            if (!panel || panel.width <= 0 || panel.implicitHeight <= 0)
+                return;
+            const a = panel.width / panel.implicitHeight;
+            if (Math.abs(a - root.keyboardAspect) > 0.01 * root.keyboardAspect)
+                root.keyboardAspect = a;
+        }
+        Behavior on y {
+            NumberAnimation {
+                duration: st.dur(260)
+                easing.type: Easing.OutCubic
+            }
+        }
+    }
+    // Se carga antes de enfocar un campo para evitar que Qt cree una ventana de teclado aparte.
+    Loader {
+        id: keyboardLoader
+        active: false
+        sourceComponent: root.keyboardComponent
+        readonly property Item panel: item as Item
+        // qmllint disable missing-property
+        readonly property Item dock: panel?.focusDock ?? keyboardDock
+        // qmllint enable missing-property
+        parent: dock
+        width: dock.width
+        height: dock.height
+        Binding {
+            target: keyboardLoader.dock
+            property: "panel"
+            value: keyboardLoader.panel
+            when: keyboardLoader.panel !== null
+        }
+        Binding {
+            target: keyboardLoader.panel
+            property: "requested"
+            // qmllint disable missing-property
+            value: keyboardLoader.dock.panelRequested
+            // qmllint enable missing-property
+            when: keyboardLoader.panel !== null
         }
     }
 

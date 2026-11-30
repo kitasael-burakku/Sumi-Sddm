@@ -17,6 +17,7 @@ FocusScope {
     property string icon: ""
     property bool secret: false
     property bool readOnly: false
+    property Item virtualKeyboardDock: null
     property alias input: field
     property alias text: field.text
     default property alias trailing: trail.data
@@ -64,6 +65,7 @@ FocusScope {
 
     TextInput {
         id: field
+        readonly property Item virtualKeyboardDock: root.virtualKeyboardDock
         focus: true
         activeFocusOnTab: true
         anchors.left: lead.visible ? lead.right : parent.left
