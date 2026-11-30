@@ -86,12 +86,14 @@ exige ese espacio más 1 MiB antes de escribir nada.
   aparta el archivo dañado como `state.json.damaged-*` y empieza uno nuevo. También puedes apartarlo tú
   (`sudo mv /var/lib/sumi-sddm/state.json /var/lib/sumi-sddm/state.json.viejo`): se pierde sólo la posición en el
   historial y el tema anterior a la activación, no los estados guardados.
-- `sudo /usr/lib/sumi-sddm/sumi-sddm-helper status` (como root) dice además si queda una transacción pendiente
-  (`pendingTransaction`).
+- `sudo /usr/lib/sumi-sddm/sumi-sddm-helper status` (como root) indica también si queda una transacción pendiente
+  (`pendingTransaction`). Tras un timeout con resultado desconocido, espera si el helper sigue ocupado y
+  comprueba el estado y el historial antes de reintentar. Si ves un diario pendiente, ejecuta `probe` y revisa
+  el resultado de la recuperación antes de aplicar más cambios.
 
 ### Cuándo se migra el historial de 0.6.5
 
-La primera vez que una versión con el historial nuevo hace una operación que **prepara el estado** (`apply`,
+La primera vez que 0.7.0 hace una operación que **prepara el estado** (`apply`,
 `reset`, `rollback`, `activate` o `deactivate`) importa `backups/` a `history/` (`state.json` pasa a `format: 2`).
 Pasa aunque la operación no cambie nada (un `apply` que responde `changed: false` también migra). `probe` y
 `status` **no** migran: `probe` sí termina una transacción interrumpida, pero no toca el historial legado.
@@ -101,8 +103,8 @@ versión que lo creó para operar sobre ese historial.
 
 ## 5. Volver a 0.6.5-1 (o alternar versiones)
 
-**No se recomienda alternar** entre 0.6.5-1 y una versión con el historial nuevo. Reinstalar 0.6.5-1
-(`pacman -U sumi-sddm-0.6.5-1-…`) funciona, pero **no** devuelve el sistema al estado de antes:
+Cada versión administra sus respaldos de forma distinta. Para volver al estado anterior a 0.7.0 hace
+falta reinstalar los paquetes 0.6.5-1 y restaurar una copia de los datos de antes de la actualización.
 
 - 0.6.5 no entiende `history/`, `blobs/` ni los campos nuevos de `state.json`; los ignora y los deja ahí.
 - Su `deactivate` ya no puede reponer `/etc/sddm.conf` byte a byte (no conoce `activateBlob`): sólo cambia o quita
@@ -125,7 +127,8 @@ sudo tar -C / -cpf /root/sumi-antes.tar var/lib/sumi-sddm usr/share/sddm/themes/
 sudo tar -tf /root/sumi-antes.tar
 sudo tar -C / --compare -f /root/sumi-antes.tar
 # para volver, verifica la copia y reinstala los paquetes
-sudo pacman -U sumi-sddm-0.6.5-1-any.pkg.tar.zst
+sudo pacman -U sumi-sddm-0.6.5-1-any.pkg.tar.zst sumi-sddm-editor-0.6.5-1-any.pkg.tar.zst
+# Si sólo tenías el tema, omite el paquete del editor.
 ```
 
 Para restaurar el estado administrativo completo, aparta primero en un lugar privado el estado actual, los

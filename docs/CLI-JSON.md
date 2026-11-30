@@ -24,18 +24,21 @@ Lo que un programa (Settings de Sumi Shell u otro) puede esperar de `sumi-sddm �
     falla no se escribe ninguna, y `fields` las lista todas. Una clave desconocida también va en `fields`.
   - Los errores del helper de root (`system …`) llegan con su `error` en español y `message` en inglés por
     código; sus detalles (`problems`…) pasan tal cual.
+  - Ante un error interno del helper, su ejecución directa escribe la traza en su propio stderr. La CLI
+    captura ese canal y, si el helper respondió con JSON válido, devuelve el diagnóstico `internal` sin
+    reenviar la traza. Si falta una respuesta, el diagnóstico puede incluir la última línea capturada.
 
 - **Códigos de salida.**
   - `0`: correcto.
-  - `1`: error con JSON.
+  - `1`: error con JSON, o `system log` con `ok: true` si el arranque consultado tiene incidencias en Sumi.
   - `2`: uso incorrecto. Cuando el error lo detecta el analizador de argumentos (orden o argumento que no
     existe, `--expect` mal formado), sale texto en la salida de errores y **no hay JSON**. Un cliente con
     verbos fijos no debería verlo nunca.
 - **`code` es estable; `error` y `message` no.** No conviene analizar su texto. Pueden aparecer códigos nuevos
   (como `timeout` e `internal` desde el bloque 1 de estabilidad): un cliente enseña `message` si no conoce el código.
 - **Siempre JSON.** Con `--json`, toda salida con código 0 o 1 es un único objeto JSON, también ante un fallo no
-  previsto (`code: "internal"`, la traza va a la salida de errores). Sólo los errores de uso de argparse (salida 2)
-  son texto.
+  previsto de la propia CLI (`code: "internal"`, con la traza en el stderr de la CLI). Los errores de uso de
+  argparse (salida 2) se imprimen como texto por stderr.
 
 | `code` | Significado | Qué hacer |
 |---|---|---|
@@ -49,7 +52,7 @@ Lo que un programa (Settings de Sumi Shell u otro) puede esperar de `sumi-sddm �
 | `usage` | operación desconocida | — |
 | `denied` | `system …`: pkexec no ejecutó el helper; no se cambió nada. Lleva `reason`: `cancelled` (pkexec dice con certeza que se cerró el diálogo), `notAuthorized` (cancelada **o** no concedida: pkexec no lo distingue; con el agente de KDE, pulsar Cancelar llega así), `noAgent` (no hay agente de polkit en la sesión: no se pudo ni pedir la contraseña) | `cancelled` y `notAuthorized`: aviso, sin afirmar que la persona canceló si es `notAuthorized`; `noAgent`: error con `message` |
 | `probe` | `system …`: el tema no superó la prueba con el greeter real como `sddm`; no se cambió nada. Lleva `problems` | enseñar `message` y `problems` |
-| `timeout` | un programa externo no respondió a tiempo (`journalctl`, `fc-list`, AccountsService, o pkexec/el helper tras 600 s). En `system …` lleva `outcome`: `notStarted` (se canceló mientras pkexec esperaba la contraseña: **nada cambió**) o `unknown` (con `helperRunning: true`, el helper sigue trabajando como root; si ya trabajaba como root la CLI espera hasta 15 min más su respuesta real, así que esto es excepcional) | `notStarted`: aviso; `unknown`: **no** decir «nada cambió»; volver a leer `system status` (otra operación dará `busy` mientras siga) |
+| `timeout` | Un programa externo no respondió a tiempo (`journalctl`, `fc-list`, AccountsService o `pkexec`/el helper). En una mutación, tras 600 s, `notStarted` confirma que la CLI sin privilegios detuvo `pkexec` antes de iniciar el helper. `unknown` indica que la operación pudo empezar. Si no se pudo detener el proceso, la CLI espera hasta 15 min más su respuesta y, si vence ese plazo, añade `helperRunning: true`. | Mostrar el resultado documentado en [Estados desconocidos y recuperación](#estados-desconocidos-y-recuperación). |
 | `internal` | fallo no previsto de `sumi-sddm` o del helper. No se oculta: la traza va a la salida de errores. La operación no se confirma | enseñar `message`; en `system …`, volver a leer `system status` |
 
 ## Huella y concurrencia
@@ -91,13 +94,27 @@ Lo que un programa (Settings de Sumi Shell u otro) puede esperar de `sumi-sddm �
 | `install --user --json` | `version`, `release`, `launcher`, `previous`, `removed` |
 | `uninstall --user --json` | `removed`, `kept` (la configuración, que no se borra) |
 
-| `system log [--boot N] --json` | `boot`, `greeters: [{pid, time, theme, sumi, ok, ready, problems}]` (sólo los del usuario `sddm`), `sumiOk`, `logins: {succeeded, failed}`, `informationMessages`, `requests` (peticiones del greeter al daemon: Login, Reboot…), `sessions`, `expectCustom`, `configTime` (cuándo cambió por última vez lo aplicado en el tema; `null` si no se sabe). Cada greeter de Sumi lleva además `config`: `same` (arrancó con la configuración de ahora: se compara `custom`), `changedAfter` (se aplicó otra después de ese arranque: no se compara) o `unknown` (sin hora fiable: no se compara), y `customChecked`, y `avatarWarnings` (cuántos avatares no se pudieron cargar: se ven las iniciales; no es un problema, sin rutas ni nombres). Los avisos QML, los fallos de carga y la falta de `ready` cuentan siempre. Sin nombres de usuario. Código de salida 1 si un greeter de Sumi tuvo problemas |
+| `system log [--boot N] --json` | `boot`, `greeters: [{pid, time, theme, sumi, ok, ready, problems}]` (sólo los del usuario `sddm`), `sumiOk`, `logins: {succeeded, failed}`, `informationMessages`, `requests`, `sessions`, `expectCustom`, `configTime` (cuándo cambió por última vez lo aplicado, `null` si no se sabe). Cada greeter de Sumi incluye `config`, `customChecked` y `avatarWarnings`. |
 | `system status --json` | `installed` (tema Sumi), `version`, `activeTheme`, `decidedBy` (archivo que lo decide), `active` (Sumi seleccionado en la configuración de SDDM), `applied` ({archivo: sha256}), `inSync` (lo aplicado coincide con lo guardado; **`null`** si no se pudo comparar), `stamp`, `previousTheme`, `lastChange`. `configError: {code, error, message}` señala un problema al leer los ajustes del usuario. `appliedError` señala un problema al leer los del tema instalado. |
 | `system apply --json` | `changed`, `probe` (`{ok, problems, ready, expectCustom, avatarWarnings}`: un avatar de cualquier usuario que no carga no hace fallar la prueba previa, sólo se cuenta), `applied`, `backup` (si cambió: el id de la instantánea del estado anterior), `snapshot` (id del estado nuevo), `stamp` (de lo enviado) |
 | `system reset \| rollback \| activate \| deactivate [TEMA] \| probe --json` | `changed`, `backup`, y `activeTheme`/`previousTheme`/`probe`/`restored` según el verbo. `rollback` lleva `restored` (id del estado repuesto), `backup` (id del estado del que se viene, que se conserva) y `canRollback` (si queda otro paso atrás) |
 
-E2 añade campos compatibles con API 1. Los clientes pueden consultar su presencia y usar textos neutrales con
-respuestas anteriores.
+`system log` evalúa todas las ejecuciones de Sumi en el arranque consultado. Puede devolver salida `1`,
+`ok: true` y `sumiOk: false` por una incidencia anterior del mismo arranque. Para evaluar un greeter
+concreto, busca su PID en `greeters` y revisa `ok`, `ready` y `problems`. Una salida `1` con `ok: false`
+indica un error de la consulta. Si hay registros pero ninguno corresponde a Sumi, la consulta devuelve
+`0` y `sumiOk: false`.
+
+Cada greeter de Sumi lleva `config: "same"` cuando corresponde comparar `custom` con la configuración
+aplicada actual (`customChecked: true`). `changedAfter` indica que se aplicó otra configuración después
+del arranque del greeter. `unknown` indica que falta una hora fiable. `none` indica que el código carece de
+un `custom` esperado, por ejemplo si la configuración aplicada resulta ilegible. En los tres últimos casos,
+`customChecked` es `false`. Los avisos QML, los fallos de carga y la falta de `ready` cuentan siempre.
+`avatarWarnings` cuenta los avatares que se sustituyeron por iniciales, sin rutas ni nombres. Los nombres
+de usuario se omiten del resumen.
+
+Los siguientes campos son compatibles con API 1. Los clientes pueden consultar su presencia y usar textos
+neutrales con respuestas anteriores.
 
 - `displayManager.selected` es el nombre de unidad que systemd resuelve para `display-manager.service`, o
   `""` si la unidad está ausente o enmascarada. `null` significa que la selección no se pudo comprobar.
@@ -132,6 +149,20 @@ Campos que puede llevar cualquier respuesta de `system …` que cambia algo (tod
 
 Las órdenes `system` que cambian algo pasan por `pkexec /usr/lib/sumi-sddm/sumi-sddm-helper`, que pide la
 contraseña de un administrador cada vez (Fase 5). `system status` no necesita privilegios.
+
+### Estados desconocidos y recuperación
+
+En `system status`, un campo `null` expresa una observación indeterminada. Muestra un estado neutral y
+conserva esa distinción frente a `false` o `""`. El estado público muestra lo observable en disco y en los
+procesos, y el historial privado puede requerir privilegios.
+
+Con `outcome: "notStarted"` puedes informar que la operación se canceló antes de empezar. Con
+`outcome: "unknown"`, vuelve a leer `system status` y comprueba los ajustes aplicados, la selección y el
+historial antes de ofrecer un reintento. Si `helperRunning` es `true` o recibes `busy`, espera a que
+el helper suelte el bloqueo. Una vez libre, `sudo /usr/lib/sumi-sddm/sumi-sddm-helper status` muestra si
+quedó `pendingTransaction`. Si quedó una transacción pendiente, ejecuta `system probe` con autorización
+para que el helper intente recuperarla. Revisa `recovered` y vuelve a consultar el estado antes de aplicar
+más cambios. [Recuperación](RECUPERACION.md#4-si-una-operación-se-interrumpió-o-el-estado-está-dañado)
 
 `try --yes` no tiene JSON: abre una ventana y devuelve el código de salida del greeter. `config edit` tampoco: es
 interactivo (abre `$VISUAL`/`$EDITOR`). Un programa debe usar `config set|unset` con `--expect`.
