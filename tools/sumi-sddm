@@ -49,6 +49,7 @@ import pwd
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -823,17 +824,16 @@ def run_helper(argv: list[str], data: bytes | None = None, timeout: int = 600,
     except subprocess.TimeoutExpired:
         try:
             p.kill()
-            stopped = True
-        except ProcessLookupError:      # acabó justo ahora: su respuesta está en la tubería
-            stopped = False
-        except PermissionError:         # ya es root
+            # Popen.kill() puede volver sin enviar nada si acaba de detectar la salida normal.
+            stopped = p.wait(timeout=5) == -signal.SIGKILL
+        except (ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
             stopped = False
         if stopped:
             try:
                 p.communicate(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
-            if argv and argv[0] == launcher:
+            if argv[0] == launcher and os.geteuid() != 0:
                 raise ConfigError(f"no hubo respuesta en {timeout} s y se canceló antes de que el helper empezara; "
                                   "no se ha cambiado nada", code="timeout", outcome="notStarted",
                                   en=f"Nothing happened for {timeout} s, so the request was cancelled before the "

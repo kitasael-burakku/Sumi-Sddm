@@ -654,6 +654,41 @@ class Transactions(InProcess):
         self.assertIn("no se ha cambiado nada", d["error"])
         self.assertEqual(self.visible(), before)
 
+    def test_state_directory_sync_failure_after_rename_restores_previous_cursor(self):
+        self.apply_r(30)
+        before = self.visible()
+        cursor = self.state_doc()["cursor"]
+        real_sync = self.h.fsync_dir
+
+        def fail_after_state_rename(directory):
+            if directory == self.state and self.h.TXN.exists() and self.state_doc()["cursor"] != cursor:
+                raise OSError(errno.EIO, "state directory sync failed")
+            real_sync(directory)
+
+        self.h.fsync_dir = fail_after_state_rename
+        d = self.err_h("io", "apply", data=package("[General]\nnotchRadius=31\n"))
+        self.assertNotIn("incomplete", d)
+        self.assertEqual(self.visible(), before)
+
+    def test_failed_state_restore_preserves_journal_for_recovery(self):
+        self.apply_r(30)
+        before = self.visible()
+        real_save = self.h.save_state
+        cursor = self.state_doc()["cursor"]
+
+        def fail_both_saves(st):
+            if st["cursor"] != cursor:
+                real_save(st)
+            raise OSError(errno.EIO, "state write failed")
+
+        self.h.save_state = fail_both_saves
+        d = self.err_h("io", "apply", data=package("[General]\nnotchRadius=31\n"))
+        self.assertTrue(d["incomplete"])
+        self.assertEqual(self.radius(), 30)
+        self.assertTrue(self.h.TXN.is_file())
+        self.assertEqual(self.ok("probe")["recovered"]["action"], "reverted")
+        self.assertEqual(self.visible(), before)
+
     def test_journal_write_failure_changes_nothing(self):
         self.apply_r(30)
         before = self.visible()
@@ -1229,17 +1264,20 @@ class RecoveryAgain(InProcess):
     def test_temporaries_left_by_a_cut_are_swept(self):
         self.apply_r(30)
         leftovers = [self.theme / ".theme.conf.user.abc123.sumi-tmp", self.state / ".state.json.x1.sumi-tmp",
-                     self.state / "history" / ".0000000009-x.json.y.sumi-tmp"]
+                     self.state / "history" / ".0000000009-x.json.y.sumi-tmp",
+                     self.root / "etc/.sddm.conf.abc123.sumi-tmp"]
         (self.state / "work").mkdir(exist_ok=True, mode=0o700)
         leftovers.append(self.state / "work" / "incoming-zz")
         for f in leftovers:
             f.write_text("half")
-        keep = self.theme / "notes.sumi-tmp"            # no empieza por «.»: no es nuestro
-        keep.write_text("x")
+        kept = [self.theme / "notes.sumi-tmp", self.theme / ".metadata.desktop.abc123.sumi-tmp",
+                self.root / "etc/.unrelated.conf.abc123.sumi-tmp"]
+        for f in kept:
+            f.write_text("x")
         self.ok("probe")
         self.assertEqual([f for f in leftovers if f.exists()], [])
-        self.assertTrue(keep.exists())
-        self.assertIn(" sweep 4", (self.state / "log").read_text())
+        self.assertEqual([f.read_text() for f in kept], ["x"] * len(kept))
+        self.assertIn(" sweep 5", (self.state / "log").read_text())
 
     def test_interrupted_baseline_is_not_duplicated(self):
         real = self.h.save_state
@@ -1403,6 +1441,17 @@ class CliTimeout(unittest.TestCase):
             doc, rc, _ = self.cli.run_helper([launcher], b"", timeout=1, launcher=launcher, grace=20)
         self.assertEqual((rc, doc["ok"], doc["changed"]), (0, True, True), "la respuesta cierta, no «timeout»")
 
+    def test_helper_exiting_while_cancelled_keeps_confirmed_reply(self):
+        launcher = "/usr/bin/pkexec"
+        argv = [launcher, "helper", "apply"]
+        proc = mock.Mock(returncode=0)
+        proc.communicate.side_effect = [subprocess.TimeoutExpired(argv, 1),
+                                        (b'{"ok": true, "api": 1, "changed": true}', b"")]
+        proc.wait.return_value = 0
+        with mock.patch.object(subprocess, "Popen", return_value=proc):
+            doc, rc, _ = self.cli.run_helper(argv, timeout=1, launcher=launcher)
+        self.assertEqual((rc, doc["ok"], doc["changed"]), (0, True, True))
+
     def test_helper_still_running_is_unknown_not_failed(self):
         launcher = self.script("pkexec", "sleep 4\n")
         with mock.patch.object(subprocess.Popen, "kill", side_effect=PermissionError(errno.EPERM, "EPERM")):
@@ -1450,6 +1499,14 @@ class OriginalAbsence(InProcess):
         self.assertIs(self.state_now()["originalSddmConf"]["existed"], True)
         self.ok_h("deactivate")
         self.assertEqual(self.conf().read_bytes(), SDDM_CONF)
+
+    def test_theme_header_at_end_without_line_break(self):
+        original = b"[General]\n# keep\n[Theme] # end"
+        self.conf().write_bytes(original)
+        self.assertEqual(self.ok_h("activate")["activeTheme"], "sumi")
+        self.assertEqual(self.conf().read_bytes(), original + b"\nCurrent=sumi\n")
+        self.ok_h("deactivate")
+        self.assertEqual(self.conf().read_bytes(), original)
 
     def test_ambiguous_state_keeps_the_compatible_behaviour(self):
         # Un estado de antes del bloque 1.3 (o migrado de 0.6.5): copia vacía y sin `activateExisted`. Una copia vacía

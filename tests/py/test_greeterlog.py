@@ -17,8 +17,8 @@ def g(msg, pid="884", uid="960", t=100):
     return {"id": "sddm-greeter-qt6", "pid": pid, "uid": uid, "message": msg, "time": t}
 
 
-def d(msg, t=100):
-    return {"id": "sddm", "pid": "821", "uid": "0", "message": msg, "time": t}
+def d(msg, t=100, uid="0"):
+    return {"id": "sddm", "pid": "821", "uid": uid, "message": msg, "time": t}
 
 
 class GreeterLogTest(unittest.TestCase):
@@ -128,6 +128,15 @@ class GreeterLogTest(unittest.TestCase):
     def test_no_usernames_in_summary(self):
         s = greeterlog.summarize([g(THEME), g(READY), d('Authentication for user  "kitasa"  successful')], 7, uid="960")
         self.assertNotIn("kitasa", repr(s))
+
+    def test_daemon_entries_require_trusted_uid(self):
+        s = greeterlog.summarize([g(THEME), g(READY), d("Message received from greeter: Login"),
+                                  d("Message received from greeter: Reboot", uid="1000"),
+                                  d('Session "external.desktop" selected', uid="1000"),
+                                  d('Authentication for user "someone" successful', uid="1000")], 7, uid="960")
+        self.assertEqual(s["requests"], {"Login": 1})
+        self.assertEqual(s["sessions"], [])
+        self.assertEqual(s["logins"], {"succeeded": 0, "failed": 0})
 
 
 if __name__ == "__main__":

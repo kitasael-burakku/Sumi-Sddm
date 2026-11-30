@@ -744,16 +744,23 @@ def transaction(verb: str, before: dict, after: dict, *, theme=None, conf=None, 
         for files in theme:
             for data in files.values():
                 put_blob(data)
+    journal_ready = False
     try:
         write_atomic(TXN, json.dumps(txn, indent=1, ensure_ascii=False).encode(), 0o600)
+        journal_ready = True
         save_state(after)
-    except BaseException as exc:
-        # state.json se escribe de forma atómica: si falló, sigue siendo el de antes. Sólo sobra el diario.
+    except Exception as exc:
         try:
+            # El fsync del directorio puede fallar después de publicar state.json. Antes de retirar el
+            # diario y las instantáneas, hay que reponer un cursor que describa el tema anterior.
+            if journal_ready and read_state() != before:
+                save_state(before)
             discard_txn(created)
         except Exception:
-            pass
-        if isinstance(exc, Exception) and not isinstance(exc, HelperError):
+            raise HelperError(f"{verb}: no se pudo preparar el cambio ({describe(exc)}) ni terminar la limpieza; "
+                              "comprueba el estado con `sumi-sddm system status`", "io",
+                              incomplete=True, transaction=txn["id"]) from exc
+        if not isinstance(exc, HelperError):
             raise HelperError(f"{verb}: no se pudo preparar el cambio ({describe(exc)}); no se ha cambiado nada",
                               "io") from exc
         raise
@@ -802,15 +809,25 @@ def valid_txn(t) -> bool:
                                                   for v in t["sddmConf"].values())))
 
 
-TEMP_RE = re.compile(r"^\..+\.sumi-tmp$")
+TEMP_RE = re.compile(r"\..+\.sumi-tmp")
 
 
 def sweep_temps() -> int:
     """Temporales que dejó una escritura cortada (`.<nombre>.<azar>.sumi-tmp`, `work/incoming-*`). Sólo en los
     directorios del helper, sólo archivos regulares propios, con el bloqueo tomado (nadie más escribe)."""
     gone = 0
-    places = [(d, TEMP_RE) for d in (THEME, THEME / "backgrounds", STATE, HISTORY, BLOBS, SDDM_CONF.parent)]
-    places.append((STATE / "work", re.compile(r"^incoming-")))
+    places = [(d, TEMP_RE) for d in (STATE, HISTORY, BLOBS)]
+    places.extend(((STATE / "work", re.compile(r"incoming-.+")),
+                   (SDDM_CONF.parent, re.compile(r"\.sddm\.conf\..+\.sumi-tmp"))))
+    # Sólo recorrer las rutas del tema si son directorios controlados por el propietario esperado.
+    try:
+        check_dir(THEMES, "el directorio de temas")
+        check_dir(THEME, "el tema Sumi")
+    except (HelperError, OSError):
+        pass
+    else:
+        places.extend(((THEME, re.compile(r"\.theme\.conf\.user\..+\.sumi-tmp")),
+                       (THEME / "backgrounds", re.compile(r"\.user\.(jpg|png|webp)\..+\.sumi-tmp"))))
     for d, pattern in places:
         try:
             entries = list(d.iterdir()) if d.is_dir() and not d.is_symlink() else []
@@ -821,7 +838,7 @@ def sweep_temps() -> int:
                 st = os.lstat(f)
             except OSError:
                 continue
-            if pattern.match(f.name) and stat.S_ISREG(st.st_mode) and st.st_uid == OWNER:
+            if pattern.fullmatch(f.name) and stat.S_ISREG(st.st_mode) and st.st_uid == OWNER:
                 f.unlink()
                 gone += 1
     if gone:
@@ -1240,6 +1257,8 @@ def set_current(data: bytes, value: str | None) -> bytes:
         out.append(line)
     if not done and value is not None:
         if theme_header is not None:
+            if not out[theme_header - 1].endswith(b"\n"):
+                out[theme_header - 1] += b"\n"
             out.insert(theme_header, b"Current=" + value.encode() + b"\n")
         else:
             if out and not out[-1].endswith(b"\n"):

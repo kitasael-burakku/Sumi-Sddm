@@ -92,7 +92,7 @@ def summarize(entries: list[dict], expect_custom: int | None, theme_name: str = 
     for e in entries:
         m = e["message"]
         if e["id"] == GREETER_ID:
-            if uid and e.get("uid") != uid:
+            if not uid or e.get("uid") != uid:
                 continue
             greeters.setdefault(e["pid"], []).append(m)
             times.setdefault(e["pid"], e["time"])
@@ -101,7 +101,7 @@ def summarize(entries: list[dict], expect_custom: int | None, theme_name: str = 
                 replies[r.group(1)] += 1
             if INFO in m:
                 replies["InformationMessage"] += 1
-        elif e["id"] == DAEMON_ID:
+        elif e["id"] == DAEMON_ID and e.get("uid") == "0":
             r = FROM_GREETER_RE.search(m)
             if r:
                 requests[r.group(1)] += 1
