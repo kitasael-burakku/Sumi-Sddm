@@ -92,9 +92,27 @@ Lo que un programa (Settings de Sumi Shell u otro) puede esperar de `sumi-sddm �
 | `uninstall --user --json` | `removed`, `kept` (la configuración, que no se borra) |
 
 | `system log [--boot N] --json` | `boot`, `greeters: [{pid, time, theme, sumi, ok, ready, problems}]` (sólo los del usuario `sddm`), `sumiOk`, `logins: {succeeded, failed}`, `informationMessages`, `requests` (peticiones del greeter al daemon: Login, Reboot…), `sessions`, `expectCustom`, `configTime` (cuándo cambió por última vez lo aplicado en el tema; `null` si no se sabe). Cada greeter de Sumi lleva además `config`: `same` (arrancó con la configuración de ahora: se compara `custom`), `changedAfter` (se aplicó otra después de ese arranque: no se compara) o `unknown` (sin hora fiable: no se compara), y `customChecked`, y `avatarWarnings` (cuántos avatares no se pudieron cargar: se ven las iniciales; no es un problema, sin rutas ni nombres). Los avisos QML, los fallos de carga y la falta de `ready` cuentan siempre. Sin nombres de usuario. Código de salida 1 si un greeter de Sumi tuvo problemas |
-| `system status --json` | `installed`, `version`, `activeTheme`, `decidedBy` (archivo que lo decide), `active`, `applied` ({archivo: sha256}), `inSync` (lo aplicado coincide con lo guardado; **`null`** si la configuración del usuario no es válida, y entonces `configError: {code, error, message}`), `stamp`, `previousTheme`, `lastChange` |
+| `system status --json` | `installed` (tema Sumi), `version`, `activeTheme`, `decidedBy` (archivo que lo decide), `active` (Sumi seleccionado en la configuración de SDDM), `applied` ({archivo: sha256}), `inSync` (lo aplicado coincide con lo guardado; **`null`** si no se pudo comparar), `stamp`, `previousTheme`, `lastChange`. `configError: {code, error, message}` señala un problema al leer los ajustes del usuario. `appliedError` señala un problema al leer los del tema instalado. |
 | `system apply --json` | `changed`, `probe` (`{ok, problems, ready, expectCustom, avatarWarnings}`: un avatar de cualquier usuario que no carga no hace fallar la prueba previa, sólo se cuenta), `applied`, `backup` (si cambió: el id de la instantánea del estado anterior), `snapshot` (id del estado nuevo), `stamp` (de lo enviado) |
 | `system reset \| rollback \| activate \| deactivate [TEMA] \| probe --json` | `changed`, `backup`, y `activeTheme`/`previousTheme`/`probe`/`restored` según el verbo. `rollback` lleva `restored` (id del estado repuesto), `backup` (id del estado del que se viene, que se conserva) y `canRollback` (si queda otro paso atrás) |
+
+E2 añade campos compatibles con API 1. Los clientes pueden consultar su presencia y usar textos neutrales con
+respuestas anteriores.
+
+- `displayManager.selected` es el nombre de unidad que systemd resuelve para `display-manager.service`, o
+  `""` si la unidad está ausente o enmascarada. `null` significa que la selección no se pudo comprobar.
+- `displayManager.sddmInstalled` indica que existe el binario de SDDM. `sddmEnabled` refleja la habilitación
+  persistente o en tiempo de ejecución de la unidad. `sddmRunning` se basa en el estado de la unidad y su PID
+  principal. Los dos últimos admiten `null` si la respuesta no es concluyente.
+- `themeSelectionKnown: false` señala archivos de SDDM ilegibles. `active`, `activeTheme` y `decidedBy`
+  conservan el resultado de los archivos que sí se pudieron leer.
+- `greeterPending: true` significa que un greeter vivo de SDDM arrancó con otro tema o antes del último
+  cambio de los archivos aplicados. `false` significa que los greeters observados arrancaron con Sumi después
+  de esos cambios. `null` cubre la ausencia de un greeter verificable, el tiempo de cambio ambiguo y los
+  casos en que Sumi no está seleccionado para un SDDM en ejecución. Es una observación del proceso y de
+  los archivos. El resultado del QML se consulta con `system log`.
+- `apply`, `activate` y `deactivate` añaden `displayManager` al éxito. `activate` añade `message` para la
+  interfaz. Seleccionar Sumi sólo modifica la configuración del tema de SDDM y funciona con el servicio detenido.
 
 Campos que puede llevar cualquier respuesta de `system …` que cambia algo (todos opcionales, desde el bloque 1):
 
@@ -106,6 +124,7 @@ Campos que puede llevar cualquier respuesta de `system …` que cambia algo (tod
 | `stateQuarantined` | `deactivate TEMA` encontró `state.json` dañado: lo apartó con este nombre y siguió con uno nuevo |
 | con `ok: false` → `reverted` | el cambio llegó a empezar, falló y se repuso lo anterior: **no ha cambiado nada** |
 | con `ok: false` → `incomplete` | el cambio falló y ni siquiera se pudo reponer lo anterior; `transaction` es su id. La siguiente operación del helper lo completa o lo deshace. Volver a leer `system status` |
+| con `ok: false` → `outcome: unknown` | la CLI no recibió una confirmación fiable del resultado, por timeout, error de ejecución o respuesta contradictoria. Volver a leer el estado antes de reintentar. |
 | con `ok: false` → `noHistory` | `rollback` sin ningún estado anterior (`code: missing`); no se tocó nada |
 | con `ok: false` → `stateDamaged` / `nospace` | `state.json` ilegible, o no hay espacio: se detectó antes de tocar nada |
 

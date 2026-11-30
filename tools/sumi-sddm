@@ -24,7 +24,7 @@ Sistema (Fase 5; cada orden que cambia algo pide la contraseña con pkexec):
   system status                     tema instalado y activo, y si tu configuración está aplicada (sin root)
   system apply                      lleva tu configuración y tu wallpaper al tema instalado (no lo activa)
   system reset | rollback | probe
-  system activate                   Sumi será la pantalla de inicio la PRÓXIMA vez (no reinicia SDDM)
+  system activate                   selecciona Sumi como tema de SDDM
   system deactivate [TEMA]          vuelve al tema anterior
   system log [--boot N]             qué pasó en la pantalla de inicio de un arranque (journal, sin root)
 
@@ -62,7 +62,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from sumiconf import ConfigError, Schema, strict  # noqa: E402
 from sumiconf import gen as gen_mod  # noqa: E402
-from sumiconf import image, ini, paths, probe, state  # noqa: E402
+from sumiconf import display, image, ini, paths, probe, state  # noqa: E402
 from sumiconf import install as install_mod  # noqa: E402
 from sumiconf.schema import GENERIC_EN, to_ini  # noqa: E402
 
@@ -768,7 +768,8 @@ def run_helper(argv: list[str], data: bytes | None = None, timeout: int = 600,
       «se pudo parar» quiere decir «el helper no llegó a empezar» (`outcome: notStarted`, nada cambió);
     - si no se puede parar, el helper ya está trabajando como root: se espera su respuesta (`grace`), que es la
       cierta. Sólo si ni así llega: `outcome: unknown`, `helperRunning: true` (su bloqueo impide otra operación)."""
-    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    env = {**os.environ, "LC_ALL": "C"} if argv[0] == launcher else None
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     try:
         out, err = p.communicate(input=data if data is not None else b"", timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -826,6 +827,49 @@ def pkexec_reason(rc: int, stderr: str) -> str | None:
     return "exec"
 
 
+def activation_message(manager: dict) -> tuple[str, str]:
+    if display.effective(manager) is True:
+        return ("Sumi seleccionado como tema de SDDM; se cargará al abrir un nuevo greeter",
+                "Sumi is selected for SDDM and will load when a new greeter opens")
+    selected = manager.get("selected")
+    if selected == "":
+        note = ("systemd no tiene un gestor de inicio seleccionado", "systemd has no selected display manager")
+    elif selected and selected != display.SDDM:
+        note = (f"el gestor seleccionado es {selected}", f"the selected display manager is {selected}")
+    elif manager.get("sddmRunning") is False:
+        note = ("el servicio SDDM está detenido", "the SDDM service is stopped")
+    else:
+        note = ("no se pudo comprobar si SDDM gestiona el inicio", "could not verify whether SDDM manages sign-in")
+    return (f"Sumi seleccionado como tema de SDDM; {note[0]}",
+            f"Sumi is selected for SDDM; {note[1]}")
+
+
+def sync_status(doc: dict, schema: Schema) -> str:
+    try:
+        _, expected, doc["stamp"] = system_package(schema)
+    except (ConfigError, OSError) as exc:
+        doc["inSync"] = None
+        try:
+            doc["stamp"] = state.stamp()
+        except OSError:
+            doc["stamp"] = ""
+        if isinstance(exc, ConfigError):
+            doc["configError"] = {"code": exc.code, "error": str(exc), "message": exc.english()}
+        else:
+            reason = exc.strerror or type(exc).__name__
+            doc["configError"] = {"code": "io", "error": f"no se pudo leer tu configuración ({reason})",
+                                  "message": f"Could not read your settings ({reason})"}
+        return " · " + doc["configError"]["error"]
+
+    if doc.get("appliedError") or (doc.get("installed") is True and not isinstance(doc.get("applied"), dict)):
+        doc["inSync"] = None
+        return " · no se pudo comprobar lo aplicado"
+    doc["inSync"] = doc.get("installed") is True and doc.get("applied") == expected
+    if not doc.get("installed"):
+        return ""
+    return " · tus ajustes están aplicados al tema" if doc["inSync"] else " · tus ajustes aún no coinciden con el tema"
+
+
 def cmd_system_log(args) -> int:
     """Lo que pasó en la pantalla de inicio de un arranque (journal, sin root)."""
     from sumiconf import greeterlog
@@ -871,30 +915,33 @@ def cmd_system(args) -> int:
         return cmd_system_log(args)
     helper, pkexec = helper_paths()
     if not os.path.exists(helper):
+        extra = {"displayManager": display.state()[0]} if args.op == "status" else {}
         return fail("Sumi SDDM no está instalado en el sistema (paquete sumi-sddm; ver packaging/arch)", j,
-                    code="missing", en="Sumi SDDM is not installed system-wide (sumi-sddm package)")
+                    code="missing", en="Sumi SDDM is not installed system-wide (sumi-sddm package)", **extra)
     try:
         schema = Schema.load()
         if args.op == "status":
             doc, rc, err = run_helper([helper, "status", "--json"], timeout=60)
-            if not doc or doc.get("ok") is not True:
+            if rc != 0 or not doc or doc.get("ok") is not True:
                 return fail((doc or {}).get("error") or err or "el helper no respondió", j, code="io",
                             en="The system helper did not answer")
-            doc.pop("ok", None), doc.pop("api", None)
-            try:
-                _, expected, stamp = system_package(schema)
-                doc["inSync"] = doc.get("installed") is True and doc.get("applied") == expected
-            except ConfigError as exc:
-                # El estado del sistema se informa igual; sólo no se sabe si coincide con una configuración rota.
-                stamp = state.stamp()
-                doc["inSync"] = None
-                doc["configError"] = {"code": exc.code, "error": str(exc), "message": exc.english()}
-            doc["stamp"] = stamp
-            sync = (" · tu configuración NO es válida: " + doc["configError"]["error"] if doc["inSync"] is None else
-                    " · tu configuración está aplicada" if doc["inSync"] else
-                    " · tu configuración NO está aplicada" if doc.get("installed") else "")
+            if doc.get("api") != 1:
+                return fail("API del helper incompatible", j, code="unsupported", en="Incompatible system helper API")
+            doc.pop("ok"), doc.pop("api")
+            manager, pid = display.state()
+            doc["displayManager"] = manager
+            theme_known = doc.get("themeSelectionKnown") is not False
+            doc["greeterPending"] = (display.greeter_pending(pid)
+                                     if theme_known and doc.get("active") is True and doc.get("installed") is True
+                                     and display.effective(manager) is True else None)
+            sync = sync_status(doc, schema)
+            selected = manager.get("selected")
+            manager_text = ("gestor no comprobado" if selected is None else
+                            selected or "sin gestor de inicio seleccionado")
+            pending = " · el greeter en ejecución tiene cambios pendientes" if doc["greeterPending"] is True else ""
             emit(doc, j, (f"instalado {doc.get('version')} · " if doc.get("installed") else "no instalado · ")
-                 + f"tema activo: {doc.get('activeTheme') or '(por defecto)'}" + sync)
+                 + f"gestor: {manager_text} · tema de SDDM: "
+                 + ((doc.get("activeTheme") or "(por defecto)") if theme_known else "no comprobado") + sync + pending)
             return 0
         data = None
         argv = [pkexec, helper, args.op]
@@ -913,11 +960,17 @@ def cmd_system(args) -> int:
             return fail(es, j, code="denied", en=en, reason=reason)
         if reason == "exec":
             last = err.splitlines()[-1] if err else f"código {rc}"
-            return fail(f"pkexec no pudo ejecutar el helper ({last}); no se ha cambiado nada", j, code="io",
-                        en="pkexec could not run the system helper; nothing changed", reason=reason)
+            return fail(f"pkexec terminó sin confirmar la operación ({last}); comprueba el estado", j, code="io",
+                        en="pkexec ended without confirming the operation; check the system state",
+                        reason=reason, outcome="unknown")
         return fail(f"el helper terminó con código {rc} sin respuesta; no se ha confirmado nada"
                     + (f" ({err.splitlines()[-1]})" if err else ""), j, code="io",
-                    en=f"The system helper ended (code {rc}) without an answer; nothing was confirmed")
+                    en=f"The system helper ended (code {rc}) without an answer; check the system state",
+                    outcome="unknown")
+    if doc.get("api") != 1 or (rc != 0 and doc.get("ok") is True):
+        return fail("respuesta del helper incompatible o contradictoria; comprueba el estado", j, code="io",
+                    en="The system helper returned an incompatible or inconsistent reply; check the system state",
+                    outcome="unknown")
     if doc.get("ok") is not True:
         extra = {k: v for k, v in doc.items() if k not in ("ok", "api", "code", "error")}
         code = str(doc.get("code", "io"))
@@ -938,9 +991,12 @@ def cmd_system(args) -> int:
              "reset": "configuración quitada del tema instalado",
              "rollback": "vuelta al estado anterior" + ("" if doc.get("canRollback") else
                                                          " (no quedan estados más antiguos)"),
-             "activate": "Sumi será la pantalla de inicio la PRÓXIMA vez que aparezca",
              "deactivate": f"tema activo: {doc.get('activeTheme')}", "probe": "el tema instalado supera la prueba"}
     text = human.get(args.op, "hecho")
+    if args.op in ("activate", "deactivate", "apply"):
+        doc["displayManager"], _ = display.state()
+    if args.op == "activate":
+        text, doc["message"] = activation_message(doc["displayManager"])
     if doc.get("recovered"):
         r = doc["recovered"]
         text += (f"\n(antes se terminó una operación interrumpida"

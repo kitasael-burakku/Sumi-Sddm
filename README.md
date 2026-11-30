@@ -69,11 +69,15 @@ sumi-sddm try --yes        # abre el tema en una ventana de prueba (captura el t
 
 ```sh
 sumi-sddm system apply     # copia tu configuración y tu wallpaper al tema instalado (pide tu contraseña)
-sumi-sddm system activate  # Sumi será tu pantalla de inicio la PRÓXIMA vez que aparezca
+sumi-sddm system activate  # selecciona Sumi para el próximo greeter de SDDM
 sumi-sddm system status    # comprueba qué está instalado, qué tema está activo y si tu configuración está al día
 ```
 
 Para volver al tema anterior: `sumi-sddm system deactivate`.
+
+Puedes aplicar y seleccionar Sumi para SDDM aunque el servicio esté detenido o el sistema use otro gestor de
+inicio. `system status` distingue la selección, la habilitación y la ejecución del gestor de los ajustes
+guardados y aplicados. Un greeter ya abierto carga los cambios cuando SDDM abra uno nuevo.
 
 Estas órdenes usan un pequeño helper con privilegios (`/usr/lib/sumi-sddm/sumi-sddm-helper`) a través de
 polkit: piden tu contraseña cada vez y guardan una copia de seguridad antes de tocar `/etc/sddm.conf`.

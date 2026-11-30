@@ -1192,18 +1192,39 @@ def current_in(data: bytes) -> str | None:
     return value
 
 
-def effective_theme() -> tuple[str, str]:
+def effective_theme(read_errors: list[Path] | None = None) -> tuple[str, str]:
     """(tema, archivo que lo decide) con el orden de SDDM: conf.d de /usr/lib, de /etc y, el último, /etc/sddm.conf."""
     theme, where = "", "default"
     files = []
     for d in CONF_DIRS:
-        if d.is_dir():
-            files += sorted(p for p in d.glob("*") if not p.name.startswith(".") and p.is_file())
+        try:
+            entries = sorted(d.iterdir())
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            if read_errors is not None:
+                read_errors.append(d)
+            continue
+        for p in entries:
+            if p.name.startswith("."):
+                continue
+            try:
+                if stat.S_ISREG(p.stat().st_mode):
+                    files.append(p)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                if read_errors is not None:
+                    read_errors.append(p)
     files.append(SDDM_CONF)
     for f in files:
         try:
             data = f.read_bytes()
+        except FileNotFoundError:
+            continue
         except OSError:
+            if read_errors is not None:
+                read_errors.append(f)
             continue
         v = current_in(data)
         if v is not None:
@@ -1260,9 +1281,10 @@ def version() -> str:
 
 def v_status(_args) -> dict:
     installed = THEME.is_dir() and not THEME.is_symlink()
-    theme, where = effective_theme()
+    read_errors: list[Path] = []
+    theme, where = effective_theme(read_errors)
     st: dict = {"version": version(), "installed": installed, "activeTheme": theme, "decidedBy": where,
-                "active": theme == THEME_NAME, "applied": {}}
+                "active": theme == THEME_NAME, "themeSelectionKnown": not read_errors, "applied": {}}
     if installed:
         try:
             st["applied"] = {k: sha256(v) for k, v in user_files().items()}

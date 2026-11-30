@@ -11,8 +11,8 @@ superficies no se contradigan:
 - `system apply|activate|deactivate` (pkexec) corren en su propio proceso: esperar a polkit no bloquea la cola;
 - las acciones con riesgo (Reset all, Use, Restore, Try) piden dos pulsaciones.
 
-Además de Settings: cada orden de la cola tiene un tiempo límite (una CLI colgada no bloquea el editor para
-siempre; las de sistema no, porque esperan a una persona) y `recheck()`, para cuando la ventana recupera el foco:
+Cada orden tiene un tiempo límite. Las operaciones de sistema dejan antes que la CLI agote su propia espera.
+`recheck()`, para cuando la ventana recupera el foco:
 relee y avisa si alguien cambió algo desde la terminal o desde Settings.
 
 Sólo usa QtCore: se prueba sin ventana (tests/py/test_editor_backend.py, con una CLI falsa).
@@ -33,6 +33,8 @@ from PySide6.QtCore import Property, QObject, QProcess, QTimer, QUrl, Signal, Sl
 API = 1
 PROGRAM = "sumi-sddm"
 DEDUP = frozenset({"show", "preview", "system", "avatar", "log"})
+# La CLI da hasta 600 s a pkexec y 900 s adicionales si el helper ya ha empezado.
+SYSTEM_TIMEOUT_MS = 1_530_000
 #: Guía de recuperación: la del paquete y, en el repositorio, la de docs/.
 RECOVERY_DOCS = ["/usr/share/doc/sumi-sddm/RECUPERACION.md",
                  str(Path(__file__).resolve().parents[2] / "docs" / "RECUPERACION.md")]
@@ -150,13 +152,15 @@ class Backend(QObject):
     tryArmed = _ro(bool, "tryArmed", tryArmedChanged)
 
     def __init__(self, parent: QObject | None = None, *, program: str | None = None, write_delay_ms: int = 300,
-                 preview_delay_ms: int = 600, job_timeout_ms: int = 60_000, preview_timeout_ms: int = 120_000,
+                 preview_delay_ms: int = 600, job_timeout_ms: int = 75_000, preview_timeout_ms: int = 120_000,
+                 system_timeout_ms: int = SYSTEM_TIMEOUT_MS,
                  disarm_ms: int = 4000, apply_retry_ms: int = 250):
         super().__init__(parent)
         self._program = program                  # None = buscar `sumi-sddm` en el PATH al cargar
         self._exe = ""
         self._job_timeout_ms = job_timeout_ms
         self._preview_timeout_ms = preview_timeout_ms
+        self._system_timeout_ms = system_timeout_ms
 
         self._status = self._statusDetail = self._version = self._stamp = ""
         self._error = self._notice = self._systemBusy = ""
@@ -279,7 +283,7 @@ class Backend(QObject):
         proc.setProgram(self._exe)
         proc.setArguments(args)
         proc.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
-        state = {"done": False, "timed_out": False}
+        state = {"done": False, "timed_out": False, "start_error": ""}
         watchdog = None
 
         def finish(code: int) -> None:
@@ -295,6 +299,10 @@ class Backend(QObject):
             proc.deleteLater()
             if state["timed_out"]:
                 doc: dict | None = {"ok": False, "code": "timeout", "error": "sumi-sddm did not answer in time"}
+                if args[:1] == ["system"] and args[1] not in ("status", "log"):
+                    doc["outcome"] = "unknown"
+            elif state["start_error"] and (Path(self._exe).exists() or shutil.which(self._exe)):
+                doc = {"ok": False, "code": "io", "error": state["start_error"]}
             else:
                 try:
                     doc = json.loads(out.strip())
@@ -302,11 +310,14 @@ class Backend(QObject):
                     doc = None
                 if not isinstance(doc, dict):
                     doc = None
+                elif doc.get("ok") is True and code != 0 and args[:2] != ["system", "log"]:
+                    doc = None
             on_done(doc, code)
 
         def on_error(err) -> None:
             # Un programa que no arranca no emite `finished`; un cuelgue sí (después de kill).
             if err == QProcess.ProcessError.FailedToStart:
+                state["start_error"] = proc.errorString()
                 finish(127)
 
         def on_timeout() -> None:
@@ -381,7 +392,7 @@ class Backend(QObject):
         self._put("status", "broken")
 
     def _version_done(self, doc: dict | None, code: int) -> None:
-        if code == 127 and doc is None:
+        if code == 127 and doc is None and not Path(self._exe).exists() and not shutil.which(self._exe):
             self._put("statusDetail", "")
             self._put("status", "missing")
             return
@@ -454,8 +465,9 @@ class Backend(QObject):
             if self._ok(doc):
                 self._put("system", doc)
             else:
-                self._put("system", {"installed": False, "missing": bool(doc and doc.get("code") == "missing"),
-                                     "error": self._err(doc, "")})
+                missing = bool(doc and doc.get("code") == "missing")
+                self._put("system", {"installed": False if missing else None, "missing": missing,
+                                     "error": self._err(doc, "Could not check the installed theme")})
         self._enqueue(Job("system", ["system", "status"], done))
 
     @Slot()
@@ -683,7 +695,7 @@ class Backend(QObject):
 
     @Slot()
     def systemApply(self) -> None:
-        if not self.ready or self._systemBusy or not self._installed():
+        if not self.ready or self._systemBusy or not self._installed() or self._system.get("configError"):
             return
         # lo pendiente de escribir va antes: se aplica lo que se ve
         if self._pending or self._write_timer.isActive() or self._running is not None or self._queue:
@@ -693,14 +705,16 @@ class Backend(QObject):
 
     @Slot()
     def activateSystem(self) -> None:
-        if not self.ready or self._systemBusy or not self._installed() or self._system.get("active"):
+        if (not self.ready or self._systemBusy or not self._installed() or self._system.get("active")
+                or self._system.get("themeSelectionKnown") is False):
             return
         if self._arm("activateArmed"):
             self._system_run("activate")
 
     @Slot()
     def deactivateSystem(self) -> None:
-        if not self.ready or self._systemBusy or not self._system or self._system.get("active") is not True:
+        if (not self.ready or self._systemBusy or not self._system or self._system.get("active") is not True
+                or self._system.get("themeSelectionKnown") is False):
             return
         if self._arm("deactivateArmed"):
             self._system_run("deactivate")
@@ -708,34 +722,45 @@ class Backend(QObject):
     def _system_run(self, verb: str) -> None:
         self._clear_messages()
         self._put("systemBusy", verb)
-        proc = self._run(["system", verb, "--json"], 0, lambda doc, code: self._system_done(verb, doc))
+        proc = self._run(["system", verb, "--json"], self._system_timeout_ms,
+                         lambda doc, _code: self._system_done(verb, doc))
         proc.setProperty("sumiSystem", True)
 
     def _system_done(self, verb: str, doc: dict | None) -> None:
         self._put("systemBusy", "")
-        if self._ok(doc):
+        recovered = doc.get("recovered") if doc else None
+        if recovered:
+            action = {"completed": "completed", "reverted": "reverted", "kept": "kept as found",
+                      "quarantined": "set aside"}.get(recovered.get("action"), "handled")
+            self._put("notice", f"An earlier interrupted operation was {action}")
+        if doc and doc.get("incomplete"):
+            self._put("error", "The operation is incomplete. Check the system state before retrying.")
+        elif doc and doc.get("outcome") == "unknown":
+            self._put("error", "The outcome is unknown. Check the system state before retrying.")
+        elif doc and doc.get("reverted"):
+            self._put("error", "The operation failed and the previous state was restored.")
+        elif self._ok(doc):
             if verb == "apply":
-                msg = "Applied to the login screen" if doc.get("changed") else \
-                    "The login screen already had these settings"
+                msg = "Settings copied to the installed Sumi theme" if doc.get("changed") else \
+                    "The installed Sumi theme already has these settings"
             elif verb == "activate":
-                msg = "Sumi will be your login screen the next time it appears"
+                msg = doc.get("message") or "Sumi selected as the SDDM theme"
             else:
-                msg = f"Back to {doc.get('activeTheme') or 'the previous theme'} the next time the login screen appears"
-            self._put("notice", msg)
+                msg = f"SDDM theme selected: {doc.get('activeTheme') or 'SDDM default'}"
+            self._put("notice", (self._notice + " · " if recovered else "") + msg)
         elif doc and doc.get("code") == "denied" and doc.get("reason") == "noAgent":
             # No es que la persona cancelara: sin agente de polkit no se pudo ni pedir la contraseña.
             self._put("error", self._err(doc, "No polkit authentication agent is running · nothing changed"))
-        elif doc and doc.get("code") == "denied" and doc.get("reason") == "notAuthorized":
-            # pkexec no distingue «Cancelar» de «no concedida» (el agente de KDE da lo mismo): un aviso, sin afirmar.
-            self._put("notice", self._err(doc, "Authentication cancelled or not granted · nothing changed"))
-        elif doc and doc.get("code") == "denied":
+        elif doc and doc.get("code") == "denied" and doc.get("reason") == "cancelled":
             self._put("notice", "Authentication cancelled · nothing changed")
+        elif doc and doc.get("code") == "denied":
+            self._put("notice", "Authorization was not completed · nothing changed")
         elif doc and doc.get("code") == "probe":
             first = (doc.get("problems") or [""])[0]
             self._put("error", "The theme failed its test with these settings · nothing changed"
                       + (f" · {first}" if first else ""))
         else:
-            self._put("error", self._err(doc, "sumi-sddm could not change the login screen"))
+            self._put("error", self._err(doc, "sumi-sddm did not confirm the result. Check the system state."))
         self.refreshSystem()
 
     # ---- vista previa ----------------------------------------------------------------------------------------------

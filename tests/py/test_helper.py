@@ -162,6 +162,15 @@ class StatusAndUsage(Base):
         env = {k: v for k, v in self.env.items() if not k.startswith("SUMI_SDDM_HELPER")}
         self.assertEqual(self.helper("apply", env=env, rc=1)["code"], "unsupported")
 
+    @unittest.skipIf(os.geteuid() == 0, "requiere usuario sin privilegios")
+    def test_status_marks_an_unreadable_sddm_selection_as_unknown(self):
+        conf = self.root / "etc/sddm.conf"
+        conf.chmod(0)
+        try:
+            self.assertIs(self.ok("status")["themeSelectionKnown"], False)
+        finally:
+            conf.chmod(0o644)
+
     def test_missing_theme(self):
         shutil.rmtree(self.theme)
         self.err("missing", "apply", data=package())
@@ -992,7 +1001,10 @@ class CliErrors(CliBase):
                 env = dict(self.env, SUMI_SDDM_PKEXEC=self.fake_pkexec(name, stderr, rc))
                 d = self.cli("system", "apply", env=env, rc=1)
                 self.assertEqual((d["code"], d["reason"]), (code, reason), d)
-                self.assertIn("nothing changed", d["message"])
+                if reason != "exec":
+                    self.assertIn("nothing changed", d["message"])
+                else:
+                    self.assertEqual(d["outcome"], "unknown")
                 if reason == "notAuthorized":     # H1: ni «falló» ni «canceló», porque pkexec no lo distingue
                     self.assertEqual(d["message"], "Authentication was cancelled or not granted; nothing changed")
                     self.assertNotIn("failed", d["message"].lower())
@@ -1006,6 +1018,18 @@ class CliErrors(CliBase):
         self.assertEqual((d["installed"], d["activeTheme"], d["inSync"]), (True, "orbital", None))
         self.assertEqual(d["configError"]["code"], "invalid")
         self.assertIn("only the [General] section", d["configError"]["message"])
+
+    def test_status_does_not_claim_sync_if_applied_files_cannot_be_read(self):
+        (self.theme / "theme.conf.user").symlink_to(self.t / "missing")
+        d = self.cli("system", "status")
+        self.assertTrue(d["appliedError"])
+        self.assertIsNone(d["inSync"])
+        self.assertNotIn("configError", d)
+
+    def test_exit_without_json_is_an_unknown_mutation_result(self):
+        env = dict(self.env, SUMI_SDDM_PKEXEC=self.fake_pkexec("bad-answer", "", 1))
+        d = self.cli("system", "apply", env=env, rc=1)
+        self.assertEqual((d["code"], d["outcome"]), ("io", "unknown"))
 
     def test_helper_outcomes_get_specific_english(self):
         for field, words in (("incomplete", "interrupted"), ("reverted", "put back"), ("noHistory", "no earlier")):

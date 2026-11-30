@@ -33,6 +33,10 @@ Singleton {
 
     readonly property var launcher: ["/usr/bin/env", "sumi-sddm"]
     readonly property int api: 1
+    readonly property int commandTimeout: 75000
+    readonly property int previewTimeout: 120000
+    // Deja que la CLI agote primero su plazo de pkexec y la espera adicional del helper.
+    readonly property int systemTimeout: 1530000
 
     // ---- estado ---------------------------------------------------------------------------------------------------
     /** "" sin comprobar · checking · ready · missing (no hay `sumi-sddm`) · incompatible (otro api) · broken */
@@ -66,6 +70,15 @@ Singleton {
         if (doc && doc.message) return String(doc.message);
         if (doc && doc.error) return String(doc.error);
         return fallback;
+    }
+    function _response(out) {
+        try {
+            const doc = JSON.parse(String(out).trim());
+            return doc && typeof doc.ok === "boolean" ? doc : null;
+        } catch (e) { return null; }
+    }
+    function _missing(code, stderr) {
+        return code === 127 && /^(\/usr\/bin\/)?env: .*No such file or directory/m.test(String(stderr));
     }
 
     // ---- sistema y avatar --------------------------------------------------------------------------------------
@@ -114,39 +127,55 @@ Singleton {
         root._queue = root._queue.slice(1);
         root._running = job;
         proc.out = "";
+        proc.gotOut = false;
+        proc.exited = false;
+        proc.timedOut = false;
         // La huella se toma al LANZAR, no al encolar: una escritura propia anterior ya la habrá actualizado.
         const expect = job.expect === true && root.stamp.length === 32 ? ["--expect", root.stamp] : [];
         proc.command = root.launcher.concat(job.args).concat(expect).concat(["--json"]);
+        commandWatchdog.interval = job.kind === "preview" ? root.previewTimeout : root.commandTimeout;
+        commandWatchdog.restart();
         proc.running = true;
+    }
+    Timer {
+        id: commandWatchdog
+        onTriggered: {
+            proc.timedOut = true;
+            if (proc.running) proc.signal(9);
+            else { proc.exited = true; root._done(); }
+        }
     }
     Process {
         id: proc
+        environment: ({ LC_ALL: "C.UTF-8" })
         property string out: ""
         property bool gotOut: false
         property bool exited: false
+        property bool timedOut: false
         property int code: 0
-        onStarted: { proc.gotOut = false; proc.exited = false; }
         stdout: StdioCollector { onStreamFinished: { proc.out = this.text; proc.gotOut = true; root._done(); } }
+        stderr: StdioCollector { id: commandStderr; waitForEnd: false }
         onExited: (code) => { proc.code = code; proc.exited = true; root._done(); }
     }
     function _done() {
-        if (!proc.gotOut || !proc.exited) return;
+        if (!root._running || !proc.exited || (!proc.gotOut && !proc.timedOut)) return;
+        commandWatchdog.stop();
         proc.gotOut = false; proc.exited = false;
         const job = root._running;
         root._running = null;
-        let doc = null;
-        try { doc = JSON.parse(String(proc.out).trim()); } catch (e) { doc = null; }
-        if (job) {
-            try { job.done(doc, proc.code); } catch (e) { root.error = "Unexpected reply from sumi-sddm"; }
-        }
+        let doc = proc.timedOut ? { ok: false, code: "timeout", message: "sumi-sddm did not answer in time" }
+                               : root._response(proc.out);
+        if (doc && doc.ok && proc.code !== 0 && job.kind !== "log") doc = null;
+        const stderr = commandStderr.text;
+        try { job.done(doc, proc.code, stderr); } catch (e) { root.error = "Unexpected reply from sumi-sddm"; }
         root._pump();
     }
 
     // ---- carga ---------------------------------------------------------------------------------------------------
     function load() {
         root.status = "checking";
-        root._enqueue({ kind: "version", args: ["version"], done: (doc, code) => {
-            if (code === 127 && !doc) { root.status = "missing"; root.statusDetail = ""; return; }
+        root._enqueue({ kind: "version", args: ["version"], done: (doc, code, stderr) => {
+            if (!doc && root._missing(code, stderr)) { root.status = "missing"; root.statusDetail = ""; return; }
             if (!doc || doc.ok !== true) {
                 root.status = "broken";
                 root.statusDetail = root._msg(doc, "sumi-sddm did not answer as expected");
@@ -202,8 +231,11 @@ Singleton {
     function refreshSystem() {
         root._enqueue({ kind: "system", args: ["system", "status"], done: (doc) => {
             if (doc && doc.ok === true) root.system = doc;
-            else root.system = { installed: false, missing: !!(doc && doc.code === "missing"),
-                                 error: root._msg(doc, "") };
+            else {
+                const missing = !!(doc && doc.code === "missing");
+                root.system = { installed: missing ? false : null, missing: missing,
+                                error: root._msg(doc, "Could not check the installed theme") };
+            }
         } });
     }
     function refreshLog() {
@@ -239,7 +271,8 @@ Singleton {
     property bool activateArmed: false
     property bool deactivateArmed: false
     function systemApply() {
-        if (!root.ready || root.systemBusy !== "" || !root.system || root.system.installed !== true) return;
+        if (!root.ready || root.systemBusy !== "" || !root.system || root.system.installed !== true
+                || root.system.configError) return;
         // lo pendiente de escribir va antes: se aplica lo que se ve
         if (Object.keys(root._pending).length > 0 || writeTimer.running || root._running !== null) {
             applyRetry.restart();
@@ -249,13 +282,15 @@ Singleton {
     }
     Timer { id: applyRetry; interval: 250; onTriggered: root.systemApply() }
     function activateSystem() {
-        if (!root.ready || root.systemBusy !== "" || !root.system || root.system.installed !== true || root.system.active) return;
+        if (!root.ready || root.systemBusy !== "" || !root.system || root.system.installed !== true
+                || root.system.active || root.system.themeSelectionKnown === false) return;
         if (!root.activateArmed) { root.activateArmed = true; disarm.restart(); return; }
         root.activateArmed = false;
         root._system("activate");
     }
     function deactivateSystem() {
-        if (!root.ready || root.systemBusy !== "" || !root.system || root.system.active !== true) return;
+        if (!root.ready || root.systemBusy !== "" || !root.system || root.system.active !== true
+                || root.system.themeSelectionKnown === false) return;
         if (!root.deactivateArmed) { root.deactivateArmed = true; disarm.restart(); return; }
         root.deactivateArmed = false;
         root._system("deactivate");
@@ -263,31 +298,63 @@ Singleton {
     function _system(verb) {
         root.error = ""; root.notice = "";
         root.systemBusy = verb;
+        sysProc.out = "";
+        sysProc.gotOut = false;
+        sysProc.exited = false;
+        sysProc.timedOut = false;
         sysProc.command = root.launcher.concat(["system", verb, "--json"]);
+        systemWatchdog.restart();
         sysProc.running = true;
+    }
+    Timer {
+        id: systemWatchdog
+        interval: root.systemTimeout
+        onTriggered: {
+            sysProc.timedOut = true;
+            if (sysProc.running) sysProc.signal(9);
+            else { sysProc.exited = true; root._systemDone(); }
+        }
     }
     Process {
         id: sysProc
         property string out: ""
         property bool gotOut: false
         property bool exited: false
-        onStarted: { sysProc.gotOut = false; sysProc.exited = false; }
+        property bool timedOut: false
+        property int code: 0
         stdout: StdioCollector { onStreamFinished: { sysProc.out = this.text; sysProc.gotOut = true; root._systemDone(); } }
-        onExited: { sysProc.exited = true; root._systemDone(); }
+        onExited: (code) => { sysProc.code = code; sysProc.exited = true; root._systemDone(); }
     }
     function _systemDone() {
-        if (!sysProc.gotOut || !sysProc.exited) return;
+        if (!root.systemBusy || !sysProc.exited || (!sysProc.gotOut && !sysProc.timedOut)) return;
+        systemWatchdog.stop();
         sysProc.gotOut = false; sysProc.exited = false;
         const verb = root.systemBusy;
         root.systemBusy = "";
-        let doc = null;
-        try { doc = JSON.parse(String(sysProc.out).trim()); } catch (e) { doc = null; }
-        if (doc && doc.ok === true) {
-            root.notice = verb === "apply" ? (doc.changed ? "Applied to the login screen" : "The login screen already had these settings")
-                : verb === "activate" ? "Sumi will be your login screen the next time it appears"
-                : "Back to " + String(doc.activeTheme || "the previous theme") + " the next time the login screen appears";
+        let doc = sysProc.timedOut ? null : root._response(sysProc.out);
+        if (doc && doc.ok && sysProc.code !== 0) doc = null;
+        if (doc && doc.recovered) {
+            const actions = { completed: "completed", reverted: "reverted", kept: "kept as found", quarantined: "set aside" };
+            root.notice = "An earlier interrupted operation was " + (actions[doc.recovered.action] || "handled");
+        }
+        if (!doc || doc.outcome === "unknown") {
+            root.error = "The outcome is unknown. Check the system state before retrying.";
+        } else if (doc.incomplete === true) {
+            root.error = "The operation is incomplete. Check the system state before retrying.";
+        } else if (doc.reverted === true) {
+            root.error = "The operation failed and the previous state was restored.";
+        } else if (doc.ok === true) {
+            const msg = verb === "apply" ? (doc.changed ? "Settings copied to the installed Sumi theme"
+                : "The installed Sumi theme already has these settings")
+                : verb === "activate" ? (doc.message || "Sumi selected as the SDDM theme")
+                : "SDDM theme selected: " + String(doc.activeTheme || "SDDM default");
+            root.notice = (root.notice ? root.notice + " · " : "") + msg;
         } else if (doc && doc.code === "denied") {
-            root.notice = "Authentication cancelled · nothing changed";
+            if (doc.reason === "noAgent")
+                root.error = root._msg(doc, "No polkit authentication agent is running · nothing changed");
+            else
+                root.notice = doc.reason === "cancelled" ? "Authentication cancelled · nothing changed"
+                    : "Authorization was not completed · nothing changed";
         } else if (doc && doc.code === "probe") {
             const first = (doc.problems || [])[0];
             root.error = "The theme failed its test with these settings · nothing changed" + (first ? " · " + String(first) : "");
@@ -497,6 +564,20 @@ Singleton {
     }
 
     // ---- textos de las filas de estado y acciones (Settings y la ventana, 2026-11-23) -----------------------------
+    function systemSummary() {
+        const sy = root.system;
+        if (!sy) return { text: "Checking…", tone: "" };
+        if (sy.installed === false) return { text: "Not installed system-wide", tone: "" };
+        if (sy.installed !== true || sy.themeSelectionKnown === false)
+            return { text: "System state unknown", tone: "error" };
+        const dm = sy.displayManager;
+        if (dm && dm.selected === "") return { text: "No display manager selected", tone: "warn" };
+        if (dm && dm.selected && dm.selected !== "sddm.service") return { text: "Selected: " + dm.selected, tone: "warn" };
+        if (dm && dm.sddmRunning === false) return { text: "SDDM is stopped", tone: "warn" };
+        if (sy.active !== true) return { text: "Another theme selected in SDDM", tone: "" };
+        if (sy.greeterPending === true) return { text: "Waiting for a new greeter", tone: "warn" };
+        return { text: "Sumi selected in SDDM", tone: "" };
+    }
     /** Valor a la derecha de las filas de estado: `sddmStatus` (la orden) y `sddmApplied` (el sistema). */
     function infoText(id) {
         if (id === "sddmStatus") {
@@ -509,11 +590,8 @@ Singleton {
             }
         }
         if (id === "sddmApplied") {
-            const sy = root.system;
             if (!root.ready) return "";
-            if (!sy) return "Checking…";
-            if (sy.installed !== true) return "Not installed";
-            return sy.active ? "In use" : "Installed, not in use";
+            return root.systemSummary().text;
         }
         return "";
     }
@@ -528,16 +606,18 @@ Singleton {
             return root.saving ? "Saving…" : "Changes are saved for Sumi SDDM as you make them";
         case "sddmApplied": {
             const sy = root.system;
-            if (root.systemBusy !== "") return "Waiting for your password…";
+            if (root.systemBusy !== "") return "Waiting for the system operation…";
             if (!sy) return "";
-            if (sy.installed !== true)
-                return "Install the sumi-sddm package (packaging/arch in Sumi SDDM) to use it as your login screen";
-            if (!sy.inSync) return "Your latest changes aren't on the login screen yet · Apply them below";
-            return sy.active ? "Shows your current settings" : "Has your current settings · Use it to make it your login screen";
+            if (sy.installed === false) return "Install the sumi-sddm package to apply settings system-wide";
+            if (sy.installed !== true) return sy.error || "Could not check the installed theme";
+            if (sy.configError) return root._msg(sy.configError, "Could not read your settings");
+            if (sy.inSync === false) return "Saved settings differ from the installed theme";
+            if (sy.inSync === true) return "Settings applied to the installed Sumi theme";
+            return "Could not compare saved and applied settings";
         }
         case "sddmApply": return "Copies your settings and wallpaper into the installed theme · asks for your password";
-        case "sddmActivate": return root.activateArmed ? "Press again · it will be used the next time the login screen appears"
-                                                       : "Makes Sumi your login screen · asks for your password, nothing restarts";
+        case "sddmActivate": return root.activateArmed ? "Press again to select Sumi in SDDM"
+                                                       : "Selects Sumi in SDDM · asks for your password";
         case "sddmDeactivate": return root.deactivateArmed ? "Press again to go back to the previous theme"
                                                            : "Goes back to the theme you had before Sumi";
         case "sddmTry": return root.tryArmed ? "Press again to open · it takes the keyboard until you close it"
@@ -555,12 +635,15 @@ Singleton {
         if (id === "sddmReset" && root.customCount === 0) return "Everything is at its default";
         if (id === "sddmApply" || id === "sddmActivate" || id === "sddmDeactivate") {
             const sy = root.system;
-            if (root.systemBusy !== "") return "Waiting for your password…";
+            if (root.systemBusy !== "") return "Waiting for the system operation…";
             if (!sy) return "Checking…";
-            if (sy.installed !== true) return "Sumi SDDM is not installed on the system";
-            if (id === "sddmApply" && sy.inSync) return "The login screen already has your settings";
-            if (id === "sddmActivate" && sy.active) return "Already your login screen";
-            if (id === "sddmDeactivate" && !sy.active) return "Sumi isn't your login screen";
+            if (sy.installed === false) return "Sumi SDDM is not installed on the system";
+            if (sy.installed !== true) return sy.error || "Could not check the installed theme";
+            if (id === "sddmApply" && sy.configError) return root._msg(sy.configError, "Could not read your settings");
+            if (id === "sddmApply" && sy.inSync === true) return "The installed theme already has your settings";
+            if (id !== "sddmApply" && sy.themeSelectionKnown === false) return "Could not check the selected theme";
+            if (id === "sddmActivate" && sy.active === true) return "Sumi is already selected in SDDM";
+            if (id === "sddmDeactivate" && sy.active !== true) return "Sumi is not selected in SDDM";
         }
         return "";
     }

@@ -140,7 +140,7 @@ def run(tree: Path, out: Path, scenario: str, cli: str | None, reload_from: Path
         else:
             # missing: /usr/bin/sumi-sddm (el paquete, desde 0.5.0) está en el PATH; un falso que responde como `env`
             # cuando la orden no existe (2026-11-23)
-            (bindir / "sumi-sddm").write_text("#!/bin/sh\nexit 127\n")
+            (bindir / "sumi-sddm").write_text("#!/bin/sh\nexec /usr/bin/env PATH=/nonexistent sumi-sddm \"$@\"\n")
             (bindir / "sumi-sddm").chmod(0o755)
         env["PATH"] = f"{fake}:{bindir}:/usr/bin"
         logo = private / ".config/fastfetch/fastfetchlogo/minimaru.png"
@@ -195,7 +195,7 @@ def main() -> int:
     args = ap.parse_args()
     home = Path.home()
     tree = args.tree.resolve()
-    if tree.is_relative_to(home / ".config/quickshell") or tree.is_relative_to(home / "Projects/dotfiles"):
+    if tree.is_relative_to(home / ".config/quickshell") or tree.is_relative_to(home / "Projects/Sumi-Shell"):
         raise SystemExit("review.py: usa una copia, no el vivo ni dotfiles")
     failed = False
     for sc in SCENARIOS if args.scenario == "all" else [args.scenario]:

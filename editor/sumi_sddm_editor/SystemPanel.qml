@@ -25,6 +25,8 @@ SettingsScroll {
     readonly property bool installed: !!(root.sys && root.sys.installed === true)
     readonly property bool active: root.installed && root.sys.active === true
     readonly property bool inSync: root.installed && root.sys.inSync === true
+    readonly property bool themeKnown: root.installed && root.sys.themeSelectionKnown !== false
+    readonly property var manager: root.sys ? root.sys.displayManager : null
     readonly property string busy: root.backend.systemBusy
     readonly property var log: root.backend.systemLog
     readonly property var greeter: root.log && root.log.greeters && root.log.greeters.length > 0
@@ -116,17 +118,33 @@ SettingsScroll {
                         }
                     }
                     StatusRow {
-                        label: "In use"
+                        label: "Selected in SDDM"
                         Label {
                             objectName: "activeText"
-                            text: root.active ? "Sumi is your login screen"
-                                : "Your login screen uses “" + String(root.sys ? root.sys.activeTheme || "SDDM's default" : "") + "”"
+                            text: !root.themeKnown ? "Could not check the selected theme"
+                                : root.active ? "Sumi" : String(root.sys.activeTheme || "SDDM default")
                             color: Tones.textPrimary
                             wrapMode: Text.Wrap
                             Layout.fillWidth: true
                             ToolTip.visible: decidedHover.hovered && !!(root.sys && root.sys.decidedBy)
                             ToolTip.text: "Decided by " + String(root.sys ? root.sys.decidedBy || "" : "")
                             HoverHandler { id: decidedHover }
+                        }
+                    }
+                    StatusRow {
+                        visible: !!root.manager
+                        label: "Display manager"
+                        Label {
+                            text: !root.manager ? "" : (root.manager.selected === null ? "Selection unknown"
+                                : root.manager.selected || "None selected")
+                                + " · SDDM " + (root.manager.sddmInstalled ? "installed" : "absent")
+                                + ", " + (root.manager.sddmEnabled === null ? "enablement unknown"
+                                    : root.manager.sddmEnabled ? "enabled" : "not enabled")
+                                + ", " + (root.manager.sddmRunning === null ? "runtime unknown"
+                                    : root.manager.sddmRunning ? "running" : "stopped")
+                            color: Tones.textPrimary
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
                         }
                     }
                     StatusRow {
@@ -140,8 +158,12 @@ SettingsScroll {
                         }
                         Label {
                             objectName: "syncText"
-                            text: root.inSync ? "Applied · the login screen shows what you see here"
-                                              : "Not applied yet · the login screen still shows the previous settings"
+                            text: !root.installed ? "" : root.sys.configError
+                                ? String(root.sys.configError.message || root.sys.configError.error || "Could not read your settings")
+                                : root.inSync ? (root.sys.greeterPending === true
+                                    ? "Applied to the theme · waiting for a new greeter" : "Applied to the installed theme")
+                                : root.sys.inSync === false ? "Saved settings differ from the installed theme"
+                                : "Could not compare saved and applied settings"
                             color: root.inSync ? Tones.success : Tones.warning
                             wrapMode: Text.Wrap
                             Layout.fillWidth: true
@@ -184,7 +206,7 @@ SettingsScroll {
                         palette.dark: Tones.info
                     }
                     Label {
-                        text: "Waiting for an administrator password, then changing the login screen…"
+                        text: "Waiting for the system operation…"
                         color: Tones.info
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
@@ -200,9 +222,9 @@ SettingsScroll {
                     control: ActionButton {
                         objectName: "apply"
                         // con el texto, no sólo con el gris de «desactivado»: algunas paletas apenas lo distinguen
-                        text: root.inSync ? "Already applied" : "Apply to login screen"
+                        text: root.inSync ? "Already applied" : "Apply to installed theme"
                         glyph: root.inSync ? "check" : ""
-                        enabled: !root.inSync && root.busy.length === 0
+                        enabled: !root.inSync && root.busy.length === 0 && !(root.sys && root.sys.configError)
                         highlighted: !root.inSync
                         Accessible.name: "Apply your settings to the login screen"
                         onClicked: root.backend.systemApply()
@@ -226,7 +248,7 @@ SettingsScroll {
                         Layout.topMargin: Tones.space3
                         Layout.bottomMargin: switchRow.stacked ? 0 : Tones.space3
                         Label {
-                            text: root.active ? "Restore the previous theme" : "Use Sumi as the login screen"
+                            text: root.active ? "Restore the previous theme" : "Select Sumi in SDDM"
                             font.weight: Font.Medium
                             color: Tones.textPrimary
                             wrapMode: Text.Wrap
@@ -237,9 +259,9 @@ SettingsScroll {
                             text: (root.active
                                    ? "Goes back to " + (root.sys && root.sys.previousTheme ? "“" + root.sys.previousTheme + "”"
                                                                                            : "the theme used before Sumi")
-                                   : "Makes Sumi your login screen")
-                                + " the next time the login screen appears (after logging out or restarting). Nothing restarts "
-                                + "now. Asks for an administrator password."
+                                   : "Selects Sumi in SDDM")
+                                + ". SDDM loads the selected theme when it opens a new greeter. "
+                                + "Asks for an administrator password."
                             wrapMode: Text.Wrap
                             color: root.backend.activateArmed || root.backend.deactivateArmed ? Tones.warning
                                                                                             : Tones.textSecondary
@@ -257,18 +279,18 @@ SettingsScroll {
                         ActionButton {
                             objectName: "activate"
                             visible: !root.active
-                            text: root.backend.activateArmed ? "Press again to use Sumi" : "Use as login screen"
-                            enabled: root.busy.length === 0
+                            text: root.backend.activateArmed ? "Press again to select Sumi" : "Select Sumi"
+                            enabled: root.themeKnown && root.busy.length === 0
                             highlighted: root.backend.activateArmed
-                            Accessible.name: root.backend.activateArmed ? "Press again to make Sumi your login screen"
-                                                                        : "Use Sumi as your login screen"
+                            Accessible.name: root.backend.activateArmed ? "Press again to select Sumi in SDDM"
+                                                                        : "Select Sumi in SDDM"
                             onClicked: root.backend.activateSystem()
                         }
                         ActionButton {
                             objectName: "deactivate"
                             visible: root.active
                             text: root.backend.deactivateArmed ? "Press again to restore" : "Restore previous theme"
-                            enabled: root.busy.length === 0
+                            enabled: root.themeKnown && root.busy.length === 0
                             destructive: true
                             highlighted: root.backend.deactivateArmed
                             Accessible.name: root.backend.deactivateArmed ? "Press again to restore the previous login screen"

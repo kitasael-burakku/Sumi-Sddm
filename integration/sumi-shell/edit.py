@@ -318,7 +318,7 @@ def main() -> int:
     args = ap.parse_args()
     tree = args.tree.resolve()
     home = Path.home()
-    forbidden = [home / ".config/quickshell", home / "Projects/dotfiles"]
+    forbidden = [home / ".config/quickshell", home / "Projects/Sumi-Shell"]
     if any(tree == f or tree.is_relative_to(f) for f in forbidden):
         print(f"edit.py: {tree} es el vivo o dotfiles; sólo se edita una copia", file=sys.stderr)
         return 2

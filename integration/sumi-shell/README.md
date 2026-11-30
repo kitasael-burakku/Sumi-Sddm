@@ -18,8 +18,11 @@ del PATH (contrato JSON en [docs/CLI-JSON.md](../../docs/CLI-JSON.md)), y si no 
 | `components/SddmField.qml` | Una clave del esquema → el control de Settings según su tipo (Toggle, Choice, Slider, campo hex/texto/ruta) |
 | `components/SddmPreview.qml` | La imagen de `sumi-sddm preview` con selector de escena |
 | `edit.py` | Aplica los cambios a una COPIA del árbol de la shell; cada cambio se ancla en un texto que debe aparecer exactamente una vez |
-| `deliver.py` | Entrega por rutas a fuente (dotfiles) y vivo, con guarda SHA-256, respaldo, diario y vuelta atrás; sin `--apply` sólo lee |
+| `deliver.py` | Guion histórico de entrega por rutas a `~/Projects/Sumi-Shell/sumi` y al árbol de la sesión |
 | `bench/` | Banco offscreen (`qs -p`, HOME/XDG privados, sin compositor ni buses): escenarios `real`, `missing`, `incompatible`, `terminal` y `--reload-from` (recarga en caliente) |
+
+Las regresiones del contrato de E2 se ejecutan con `python3 -B integration/sumi-shell/bench/e2.py`.
+`--service RUTA` permite probar una copia candidata de `SddmTheme.qml` de Sumi Shell.
 
 Archivos de Sumi Shell que cambian (10 rutas):
 - **Nuevos:** los 3 de arriba.

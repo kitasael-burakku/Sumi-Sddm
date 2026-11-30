@@ -10,8 +10,9 @@ intactos. Lo que se puede forzar desde `state.json`:
   busy_next             nº de escrituras siguientes que fallan con code "busy"
   reject                {clave: mensaje}: `config set` de esas claves falla con code "invalid" y `fields`
   old_cli               True: los errores sin `message` ni `fields` (una CLI anterior a 0.6.1)
-  deny                  `system apply|activate|deactivate` → code "denied" (polkit cancelado; "noagent": sin agente; "notauth": cancelada o no concedida)
+  deny                  `system apply|activate|deactivate` → "denied" ("cancelled", "noagent", "notauth" o legado sin razón)
   sys_fail              {code, error, problems?}: lo que responde `system apply|activate|deactivate` (p. ej. probe)
+  sys_status            campos que se superponen a `system status`; sys_status_error fuerza un error de lectura
   installed             False: `system status` → code "missing" (el paquete no está)
   log                   lo que responde `system log` (por defecto, un greeter de Sumi sin problemas); None → missing
   values                {clave: texto} lo guardado (lo que cambia una «terminal» desde la prueba)
@@ -125,6 +126,8 @@ def main() -> int:
     cur_stamp = stamp(vals)
 
     if args[0] == "version":
+        if st.get("version_exit"):
+            return st["version_exit"]
         if st.get("garbage"):
             print("Traceback (most recent call last): boom")
             print("something broke", file=sys.stderr)
@@ -200,9 +203,12 @@ def main() -> int:
     if args[:2] == ["system", "status"]:
         if st.get("installed") is False:
             return fail("missing", "Sumi SDDM no está instalado en el sistema")
+        if st.get("sys_status_error"):
+            return fail("io", "No se pudo consultar", "Could not check the installed theme")
         return reply({"installed": True, "active": st.get("active", False), "activeTheme": "sumi" if
                       st.get("active") else "orbital", "decidedBy": "/etc/sddm.conf", "previousTheme": "orbital",
-                      "inSync": st.get("applied") == cur_stamp, "version": "9.9.9", "stamp": cur_stamp})
+                      "inSync": st.get("applied") == cur_stamp, "version": "9.9.9", "stamp": cur_stamp,
+                      **st.get("sys_status", {})})
     if args[:2] == ["system", "log"]:
         log = st.get("log", {"greeters": [{"pid": "1", "time": 0, "theme": "file:///usr/share/sddm/themes/sumi/",
                                            "sumi": True, "ok": True, "ready": "ready", "problems": []}]})
@@ -218,6 +224,8 @@ def main() -> int:
         if st.get("deny") == "noagent":
             return fail("denied", "no hay agente de polkit", "No polkit authentication agent is running",
                         reason="noAgent")
+        if st.get("deny") == "cancelled":
+            return fail("denied", "autenticación cancelada", reason="cancelled")
         if st.get("deny"):
             return fail("denied", "authentication cancelled")
         if st.get("sys_fail"):

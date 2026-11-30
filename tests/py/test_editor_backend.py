@@ -417,7 +417,7 @@ class EditorBackendTest(unittest.TestCase):
         b.systemApply()
         self.assertEqual(b.systemBusy, "", "no se aplica con escrituras pendientes")
         self.idle(b)
-        self.assertTrue(self.wait(lambda: b.notice == "Applied to the login screen" and b.systemBusy == ""))
+        self.assertTrue(self.wait(lambda: b.notice == "Settings copied to the installed Sumi theme" and b.systemBusy == ""))
         log = self.log()
         i_set = next(i for i, a in enumerate(log) if a[:2] == ["config", "set"])
         i_apply = next(i for i, a in enumerate(log) if a[:2] == ["system", "apply"])
@@ -438,12 +438,19 @@ class EditorBackendTest(unittest.TestCase):
         self.idle(b)
 
     def test_denied(self):
-        self.state(None, deny=True)
+        self.state(None, deny="cancelled")
         b = self.loaded()
         b.systemApply()
         self.idle(b)
         self.assertEqual(b.notice, "Authentication cancelled · nothing changed")
         self.assertEqual(b.error, "")
+
+    def test_legacy_denied_does_not_claim_cancellation(self):
+        self.state(None, deny=True, old_cli=True)
+        b = self.loaded()
+        b.systemApply()
+        self.idle(b)
+        self.assertEqual(b.notice, "Authorization was not completed · nothing changed")
 
     def test_not_authorized_is_a_neutral_notice(self):
         # Bloque 1.3 (H1): con el agente de KDE, «Cancelar» llega como notAuthorized: aviso, no error, y sin afirmar
@@ -452,7 +459,7 @@ class EditorBackendTest(unittest.TestCase):
         b = self.loaded()
         b.systemApply()
         self.idle(b)
-        self.assertEqual(b.notice, "Authentication was cancelled or not granted; nothing changed")
+        self.assertEqual(b.notice, "Authorization was not completed · nothing changed")
         self.assertEqual(b.error, "")
 
     def test_no_polkit_agent_is_an_error_not_a_cancel(self):
@@ -470,15 +477,59 @@ class EditorBackendTest(unittest.TestCase):
         self.assertEqual(b.systemBusy, "")
         b.activateSystem()
         self.idle(b)
-        self.assertEqual(b.notice, "Sumi will be your login screen the next time it appears")
+        self.assertEqual(b.notice, "Sumi selected as the SDDM theme")
         self.assertTrue(b.system["active"])
         b.activateSystem()                       # ya activo: nada
         self.assertFalse(b.activateArmed)
         b.deactivateSystem()
         b.deactivateSystem()
         self.idle(b)
-        self.assertIn("Back to orbital", b.notice)
+        self.assertIn("SDDM theme selected: orbital", b.notice)
         self.assertFalse(b.system["active"])
+
+    def test_127_from_an_existing_cli_is_an_execution_error(self):
+        self.state(None, version_exit=127)
+        b = self.make()
+        b.load()
+        self.assertTrue(self.wait(lambda: b.status == "broken"))
+
+    def test_unknown_system_state_and_config_errors(self):
+        self.state(None, sys_status_error=True)
+        b = self.loaded()
+        self.assertIsNone(b.system["installed"])
+        self.assertFalse(b.system["missing"])
+        self.state(None, sys_status_error=False, sys_status={"inSync": None, "configError": {"message": "Invalid settings"}})
+        b.refreshSystem()
+        self.idle(b)
+        self.assertIsNone(b.system["inSync"])
+        b.systemApply()
+        self.assertEqual(self.calls("system", "apply"), [])
+
+    def test_system_outcomes_and_recovery(self):
+        b = self.loaded()
+        for key, value, expected in (
+            ("outcome", "unknown", "outcome is unknown"),
+            ("incomplete", True, "operation is incomplete"),
+            ("reverted", True, "previous state was restored"),
+        ):
+            with self.subTest(key=key):
+                self.state(None, sys_fail={"code": "io", "error": "x", key: value,
+                                           "recovered": {"action": "completed"}})
+                b.systemApply()
+                self.idle(b)
+                self.assertIn(expected, b.error)
+                self.assertIn("earlier interrupted operation was completed", b.notice)
+
+    def test_privileged_process_timeout_releases_ui_and_refreshes_state(self):
+        self.state(None, delay={"apply": 2})
+        b = self.make(system_timeout_ms=150)
+        b.load()
+        self.assertTrue(self.wait(lambda: b.ready and b.system))
+        self.idle(b)
+        b.systemApply()
+        self.assertTrue(self.wait(lambda: not b.systemBusy and "outcome is unknown" in b.error, 1))
+        self.idle(b)
+        self.assertGreaterEqual(len(self.calls("system", "status")), 2)
 
     def test_system_log(self):
         b = self.loaded()

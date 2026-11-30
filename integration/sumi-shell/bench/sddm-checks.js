@@ -60,7 +60,7 @@ function cases(w, sddm, settings, ui) {
         test(sddm.system.installed === true && sddm.system.active === false, "instalado y no activo");
         test(p.infoValue({ id: "sddmApplied" }) === "Installed, not in use", "fila: " + p.infoValue({ id: "sddmApplied" }));
         test(sddm.system.inSync === true, "sin configuración, nada que aplicar");
-        test(p.rowReason({ id: "sddmApply", kind: "action" }) === "The login screen already has your settings", "Apply desactivado");
+        test(p.rowReason({ id: "sddmApply", kind: "action" }) === "The installed theme already has your settings", "Apply desactivado");
         test(p.rowReason({ id: "sddmActivate", kind: "action" }) === "", "Use disponible");
         test(p.rowReason({ id: "sddmDeactivate", kind: "action" }) === "Sumi isn't your login screen", "Restore desactivado");
         test(p.captionOf({ id: "sddmOpen" }).indexOf("in their own window") > 0, "pie de Open");
