@@ -174,6 +174,41 @@ class EnvelopeTest(Base):
                         missing.append(f"{f.name}:{n.lineno} ({fn.name})")
         self.assertEqual(missing, [])
 
+    def test_huge_numbers_are_json_errors_not_tracebacks(self):
+        d = self.err("invalid", "config", "set", "notchRadius=" + "9" * 5000)
+        self.assertEqual(d["fields"][0]["key"], "notchRadius")
+        self.cfg.mkdir(parents=True, exist_ok=True)
+        self.conf.write_text("[General]\nnotchRadius=" + "9" * 5000 + "\n")
+        for args in (("config", "show"), ("config", "validate"), ("system", "status")):
+            with self.subTest(args=args):
+                p = self.run_cli(*args, "--json")
+                doc = json.loads(p.stdout)           # siempre JSON
+                self.assertNotIn("Traceback", p.stderr)
+                if args[0] == "system" and doc["ok"]:
+                    self.assertIsNone(doc["inSync"])
+                    self.assertEqual(doc["configError"]["code"], "invalid")
+                elif doc["ok"] is False:
+                    self.assertIn(doc["code"], ("invalid", "missing"))
+        self.conf.unlink()
+        self.assertEqual(self.ok("config", "set", "notchIdleCollapse=" + "0" * 5000)["ok"], True)
+        self.assertEqual(self.ok("config", "get", "notchIdleCollapse")["value"], 0)
+
+    def test_unexpected_errors_are_json_internal(self):
+        # Un fallo imprevisto (aquí: un esquema ilegible) no rompe el contrato: JSON con code "internal", salida 1
+        # y la traza en la salida de errores, no escondida.
+        bad = self.home / "bad-root"
+        shutil.copytree(ROOT / "tools", bad / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+        (bad / "schema").mkdir()
+        (bad / "schema" / "config-schema.json").write_text("{not json")
+        (bad / "VERSION").write_text("0")
+        p = subprocess.run([sys.executable, "-B", str(bad / "tools" / "sumi-sddm"), "config", "show", "--json"],
+                           env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        doc = json.loads(p.stdout)
+        self.assertEqual((doc["ok"], doc["code"]), (False, "internal"))
+        self.assertIn("Traceback", p.stderr)
+        assert_english(self, doc)
+
     def test_usage_errors_are_rc2_without_json(self):
         p = self.run_cli("config", "set", "notchRadius=3", "--expect", "nothex", "--json", rc=2)
         self.assertEqual(p.stdout, "")

@@ -131,7 +131,10 @@ def fonts(pattern, max_len: int = 64) -> list[dict]:
     fc = shutil.which("fc-list")
     if not fc:
         raise ConfigError("fc-list (fontconfig) no está disponible", en="fc-list (fontconfig) isn't available", code="missing")
-    p = subprocess.run([fc, "--format", "%{family}\t%{file}\n"], capture_output=True, text=True, timeout=30)
+    try:
+        p = subprocess.run([fc, "--format", "%{family}\t%{file}\n"], capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        raise ConfigError("fc-list no respondió a tiempo", en="fc-list did not answer in time", code="timeout") from None
     if p.returncode != 0:
         raise ConfigError("fc-list falló", en="fc-list failed", code="io")
     home = str(Path.home()).rstrip("/") + "/"

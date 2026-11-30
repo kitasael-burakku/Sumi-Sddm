@@ -10,7 +10,7 @@ intactos. Lo que se puede forzar desde `state.json`:
   busy_next             nº de escrituras siguientes que fallan con code "busy"
   reject                {clave: mensaje}: `config set` de esas claves falla con code "invalid" y `fields`
   old_cli               True: los errores sin `message` ni `fields` (una CLI anterior a 0.6.1)
-  deny                  `system apply|activate|deactivate` → code "denied" (polkit cancelado)
+  deny                  `system apply|activate|deactivate` → code "denied" (polkit cancelado; "noagent": sin agente; "notauth": cancelada o no concedida)
   sys_fail              {code, error, problems?}: lo que responde `system apply|activate|deactivate` (p. ej. probe)
   installed             False: `system status` → code "missing" (el paquete no está)
   log                   lo que responde `system log` (por defecto, un greeter de Sumi sin problemas); None → missing
@@ -212,6 +212,12 @@ def main() -> int:
         reply({"sumiOk": ok, "logins": {"succeeded": 1, "failed": 0}, "boot": 0, **log})
         return 0 if ok else 1
     if args[0] == "system" and verb in ("apply", "activate", "deactivate"):
+        if st.get("deny") == "notauth":
+            return fail("denied", "autenticación cancelada o no concedida",
+                        "Authentication was cancelled or not granted; nothing changed", reason="notAuthorized")
+        if st.get("deny") == "noagent":
+            return fail("denied", "no hay agente de polkit", "No polkit authentication agent is running",
+                        reason="noAgent")
         if st.get("deny"):
             return fail("denied", "authentication cancelled")
         if st.get("sys_fail"):

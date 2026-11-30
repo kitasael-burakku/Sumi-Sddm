@@ -54,6 +54,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import traceback
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -120,7 +121,7 @@ def qt_tool(name: str) -> str:
         return str(p)
     found = shutil.which(name)
     if not found:
-        sys.exit(f"sumi-sddm: no encuentro {name}")
+        raise ConfigError(f"no encuentro {name} (Qt 6)", code="missing", en=f"{name} (Qt 6) isn't installed")
     return found
 
 
@@ -548,7 +549,10 @@ def render_one(qml: str, theme: Path | None, scenario: str, size: str, out: Path
         cmd.append(f"--me={me}")
     if meicon:
         cmd.append(f"--meicon={meicon}")
-    p = subprocess.run(cmd, env=offscreen_env(backend), capture_output=True, text=True, timeout=90)
+    try:
+        p = subprocess.run(cmd, env=offscreen_env(backend), capture_output=True, text=True, timeout=90)
+    except subprocess.TimeoutExpired:
+        return False, ["qml did not finish in 90 s"]
     log = (p.stdout + p.stderr).strip().splitlines()
     noise = [l for l in log if not l.startswith(("qml: sumi-sddm: ready", "qml: render: saved"))]
     return p.returncode == 0 and out.exists() and not noise, noise
@@ -697,9 +701,28 @@ HELPER_EN = {
     "io": "The login screen could not be changed; check it with “sumi-sddm system status”",
     "conflict": "The login screen configuration changed meanwhile; nothing was changed",
     "unsupported": "This change is not supported on this system",
+    "internal": "The system helper failed unexpectedly; check the login screen with “sumi-sddm system status”",
+}
+#: pkexec (126/127 sin respuesta del helper): por qué no llegó a ejecutarse. `code` sigue siendo "denied" para los
+#: tres primeros (contrato api 1); `reason` lo precisa. Lo demás es un error de ejecución (`io`).
+#: «Not authorized» (127) no distingue una cancelación de una autorización no concedida: el agente de KDE, al pulsar
+#: Cancelar, cierra la sesión sin autorización y pkexec responde igual que ante un fallo (bloque 1.2, H1). El texto
+#: no afirma ninguna de las dos cosas. Sólo 126 («dismissed») es con certeza una cancelación.
+PKEXEC_REASONS = {
+    "cancelled": ("autenticación cancelada; no se ha cambiado nada", "Authentication cancelled; nothing changed"),
+    "notAuthorized": ("autenticación cancelada o no concedida; no se ha cambiado nada",
+                      "Authentication was cancelled or not granted; nothing changed"),
+    "noAgent": ("no hay ningún agente de autenticación de polkit en esta sesión; no se ha cambiado nada. Arranca uno "
+                "(el de tu escritorio) y vuelve a intentarlo",
+                "No polkit authentication agent is running in this session, so the password could not be asked; "
+                "nothing changed. Start your desktop's polkit agent and try again"),
 }
 HELPER = "/usr/lib/sumi-sddm/sumi-sddm-helper"
 PKEXEC = "/usr/bin/pkexec"
+#: Tras el plazo, si el helper ya corre como root (no se le puede parar), se espera su respuesta este tiempo más:
+#: su trabajo está acotado (prueba previa ≤ ~5 min en el peor caso, escrituras locales) y abandonarlo dejaría un
+#: resultado desconocido donde se puede tener uno cierto.
+HELPER_GRACE = 900
 
 
 def helper_paths() -> tuple[str, str]:
@@ -735,9 +758,50 @@ def system_package(schema: Schema) -> tuple[bytes, dict[str, str], str]:
     return (json.dumps(header).encode() + b"\n" + conf + img), expected, stamp
 
 
-def run_helper(argv: list[str], data: bytes | None = None, timeout: int = 600) -> tuple[dict | None, int, str]:
-    p = subprocess.run(argv, input=data if data is not None else b"", capture_output=True, timeout=timeout)
-    text = p.stdout.decode("utf-8", "replace").strip()
+def run_helper(argv: list[str], data: bytes | None = None, timeout: int = 600,
+               launcher: str = PKEXEC, grace: int | None = None) -> tuple[dict | None, int, str]:
+    """Ejecuta el helper (normalmente `pkexec helper verbo`) y devuelve (respuesta JSON, código, stderr).
+
+    Si pasa `timeout` (la persona dejó abierto el diálogo de polkit, o algo se colgó):
+    - se intenta parar el proceso. pkexec es setuid: mientras espera la contraseña, su uid real es el nuestro y la
+      señal llega; en cuanto ejecuta el helper, todos sus uid son 0 y kill() da EPERM. Así que, con el pkexec real,
+      «se pudo parar» quiere decir «el helper no llegó a empezar» (`outcome: notStarted`, nada cambió);
+    - si no se puede parar, el helper ya está trabajando como root: se espera su respuesta (`grace`), que es la
+      cierta. Sólo si ni así llega: `outcome: unknown`, `helperRunning: true` (su bloqueo impide otra operación)."""
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        out, err = p.communicate(input=data if data is not None else b"", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            p.kill()
+            stopped = True
+        except ProcessLookupError:      # acabó justo ahora: su respuesta está en la tubería
+            stopped = False
+        except PermissionError:         # ya es root
+            stopped = False
+        if stopped:
+            try:
+                p.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            if argv and argv[0] == launcher:
+                raise ConfigError(f"no hubo respuesta en {timeout} s y se canceló antes de que el helper empezara; "
+                                  "no se ha cambiado nada", code="timeout", outcome="notStarted",
+                                  en=f"Nothing happened for {timeout} s, so the request was cancelled before the "
+                                     "system helper started; nothing changed") from None
+            raise ConfigError(f"el helper no respondió en {timeout} s y se paró; comprueba el estado con "
+                              "`sumi-sddm system status`", code="timeout", outcome="unknown",
+                              en=f"The system helper did not answer in {timeout} s and was stopped; check the "
+                                 "login screen with “sumi-sddm system status”") from None
+        try:
+            out, err = p.communicate(timeout=HELPER_GRACE if grace is None else grace)
+        except subprocess.TimeoutExpired:
+            raise ConfigError("el helper sigue trabajando como root y no ha respondido; su resultado se verá con "
+                              "`sumi-sddm system status` cuando termine (mientras, otra operación daría «busy»)",
+                              code="timeout", outcome="unknown", helperRunning=True,
+                              en="The system helper is still working and has not answered yet; check the login "
+                                 "screen with “sumi-sddm system status” in a while") from None
+    text = out.decode("utf-8", "replace").strip()
     doc = None
     for line in reversed(text.splitlines()):
         try:
@@ -745,7 +809,21 @@ def run_helper(argv: list[str], data: bytes | None = None, timeout: int = 600) -
             break
         except ValueError:
             continue
-    return doc, p.returncode, p.stderr.decode("utf-8", "replace").strip()
+    return doc if isinstance(doc, dict) else None, p.returncode, err.decode("utf-8", "replace").strip()
+
+
+def pkexec_reason(rc: int, stderr: str) -> str | None:
+    """Por qué pkexec no ejecutó el helper (126: diálogo cerrado; 127: no autorizado, sin agente u otro error)."""
+    if rc not in (126, 127):
+        return None
+    low = stderr.lower()
+    if "authentication agent" in low:
+        return "noAgent"
+    if rc == 126 or "dismissed" in low:
+        return "cancelled"
+    if "not authorized" in low:
+        return "notAuthorized"
+    return "exec"
 
 
 def cmd_system_log(args) -> int:
@@ -759,11 +837,12 @@ def cmd_system_log(args) -> int:
         expect = probe.expected_custom(schema, raw)
     except (OSError, ConfigError):
         expect = None
+    applied_at = greeterlog.config_time(str(conf.parent))
     entries = greeterlog.read_journal(args.boot)
     if not entries:
         return fail(f"el journal no tiene registros del greeter en el arranque {args.boot}", j, code="missing",
                     en="No login screen has been recorded in this boot's journal")
-    s = greeterlog.summarize(entries, expect)
+    s = greeterlog.summarize(entries, expect, config_time=applied_at)
     s["boot"] = args.boot
     lines = []
     for g in s["greeters"]:
@@ -771,7 +850,9 @@ def cmd_system_log(args) -> int:
         if not g["sumi"]:
             lines.append(f"{when} greeter con otro tema: {g['theme'] or '?'}")
             continue
-        lines.append(f"{when} Sumi: {'OK' if g['ok'] else 'PROBLEMAS'} · {g['ready'] or 'sin ready'}")
+        note = {"changedAfter": " (la configuración se aplicó después de este arranque: no se compara)",
+                "unknown": " (no se sabe cuándo se aplicó la configuración: no se compara)"}.get(g.get("config"), "")
+        lines.append(f"{when} Sumi: {'OK' if g['ok'] else 'PROBLEMAS'} · {g['ready'] or 'sin ready'}{note}")
         lines += ["   ! " + pr for pr in g["problems"]]
     lines.append(f"inicios de sesión: {s['logins']['succeeded']} correctos, {s['logins']['failed']} fallidos"
                  + (f" · sesión: {', '.join(s['sessions'])}" if s["sessions"] else ""))
@@ -797,14 +878,21 @@ def cmd_system(args) -> int:
             if not doc or doc.get("ok") is not True:
                 return fail((doc or {}).get("error") or err or "el helper no respondió", j, code="io",
                             en="The system helper did not answer")
-            _, expected, stamp = system_package(schema)
             doc.pop("ok", None), doc.pop("api", None)
-            doc["inSync"] = doc.get("installed") is True and doc.get("applied") == expected
+            try:
+                _, expected, stamp = system_package(schema)
+                doc["inSync"] = doc.get("installed") is True and doc.get("applied") == expected
+            except ConfigError as exc:
+                # El estado del sistema se informa igual; sólo no se sabe si coincide con una configuración rota.
+                stamp = state.stamp()
+                doc["inSync"] = None
+                doc["configError"] = {"code": exc.code, "error": str(exc), "message": exc.english()}
             doc["stamp"] = stamp
+            sync = (" · tu configuración NO es válida: " + doc["configError"]["error"] if doc["inSync"] is None else
+                    " · tu configuración está aplicada" if doc["inSync"] else
+                    " · tu configuración NO está aplicada" if doc.get("installed") else "")
             emit(doc, j, (f"instalado {doc.get('version')} · " if doc.get("installed") else "no instalado · ")
-                 + f"tema activo: {doc.get('activeTheme') or '(por defecto)'}"
-                 + (" · tu configuración está aplicada" if doc["inSync"] else
-                    " · tu configuración NO está aplicada" if doc.get("installed") else ""))
+                 + f"tema activo: {doc.get('activeTheme') or '(por defecto)'}" + sync)
             return 0
         data = None
         argv = [pkexec, helper, args.op]
@@ -813,29 +901,51 @@ def cmd_system(args) -> int:
         sent_stamp = None
         if args.op == "apply":
             data, _, sent_stamp = system_package(schema)
+        doc, rc, err = run_helper(argv, data, launcher=pkexec)
     except ConfigError as exc:
         return fail_exc(exc, j)
-    doc, rc, err = run_helper(argv, data)
     if doc is None:
-        if rc in (126, 127):
-            return fail("autenticación cancelada o denegada; no se ha cambiado nada", j, code="denied",
-                        en="Authentication cancelled or denied; nothing changed")
-        return fail(err or f"el helper terminó con código {rc} sin respuesta", j, code="io",
+        reason = pkexec_reason(rc, err)
+        if reason in PKEXEC_REASONS:
+            es, en = PKEXEC_REASONS[reason]
+            return fail(es, j, code="denied", en=en, reason=reason)
+        if reason == "exec":
+            last = err.splitlines()[-1] if err else f"código {rc}"
+            return fail(f"pkexec no pudo ejecutar el helper ({last}); no se ha cambiado nada", j, code="io",
+                        en="pkexec could not run the system helper; nothing changed", reason=reason)
+        return fail(f"el helper terminó con código {rc} sin respuesta; no se ha confirmado nada"
+                    + (f" ({err.splitlines()[-1]})" if err else ""), j, code="io",
                     en=f"The system helper ended (code {rc}) without an answer; nothing was confirmed")
     if doc.get("ok") is not True:
         extra = {k: v for k, v in doc.items() if k not in ("ok", "api", "code", "error")}
         code = str(doc.get("code", "io"))
         # El helper (root) responde en español; aquí, el inglés por código. Los detalles (problems…) van aparte.
-        return fail(str(doc.get("error", "error del helper")), j, code=code,
-                    en=HELPER_EN.get(code, "The login screen could not be changed; check it with “sumi-sddm system status”"), **extra)
+        en = HELPER_EN.get(code, "The login screen could not be changed; check it with “sumi-sddm system status”")
+        if doc.get("incomplete"):
+            en = ("The login screen change was interrupted and could not be undone; the next system operation "
+                  "will finish or undo it. Check it with “sumi-sddm system status”")
+        elif doc.get("reverted"):
+            en = "The login screen could not be changed; the previous state was put back, so nothing changed"
+        elif doc.get("noHistory"):
+            en = "There is no earlier applied state to go back to; nothing changed"
+        return fail(str(doc.get("error", "error del helper")), j, code=code, en=en, **extra)
     doc.pop("ok", None), doc.pop("api", None)
     if sent_stamp:
         doc["stamp"] = sent_stamp
     human = {"apply": "configuración aplicada al tema instalado" if doc.get("changed") else "ya estaba aplicada",
-             "reset": "configuración quitada del tema instalado", "rollback": "vuelta al estado anterior",
+             "reset": "configuración quitada del tema instalado",
+             "rollback": "vuelta al estado anterior" + ("" if doc.get("canRollback") else
+                                                         " (no quedan estados más antiguos)"),
              "activate": "Sumi será la pantalla de inicio la PRÓXIMA vez que aparezca",
              "deactivate": f"tema activo: {doc.get('activeTheme')}", "probe": "el tema instalado supera la prueba"}
-    emit(doc, j, human.get(args.op, "hecho"))
+    text = human.get(args.op, "hecho")
+    if doc.get("recovered"):
+        r = doc["recovered"]
+        text += (f"\n(antes se terminó una operación interrumpida"
+                 f"{' (' + str(r.get('verb')) + ')' if r.get('verb') else ''}: {r.get('action')})")
+    for w in doc.get("warnings") or []:
+        text += f"\naviso: {w}"
+    emit(doc, j, text)
     return 0
 
 
@@ -1168,6 +1278,14 @@ def main() -> int:
         where = f"{exc.filename}: " if exc.filename else ""
         return fail(f"{where}{exc.strerror or exc}", j, code="io",
                     en=f"A file could not be read or written: {where}{exc.strerror or exc}")
+    except subprocess.TimeoutExpired as exc:
+        cmd = exc.cmd[0] if isinstance(exc.cmd, (list, tuple)) and exc.cmd else exc.cmd
+        return fail(f"{Path(str(cmd)).name} no respondió a tiempo", j, code="timeout")
+    except Exception as exc:
+        # Un fallo no previsto: no se oculta (traza en la salida de errores, código «internal», salida 1), pero
+        # quien pidió JSON recibe JSON.
+        traceback.print_exc(file=sys.stderr)
+        return fail(f"error interno ({type(exc).__name__}); no se ha confirmado nada", j, code="internal")
 
 
 if __name__ == "__main__":

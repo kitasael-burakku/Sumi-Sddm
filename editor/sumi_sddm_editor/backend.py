@@ -722,6 +722,12 @@ class Backend(QObject):
             else:
                 msg = f"Back to {doc.get('activeTheme') or 'the previous theme'} the next time the login screen appears"
             self._put("notice", msg)
+        elif doc and doc.get("code") == "denied" and doc.get("reason") == "noAgent":
+            # No es que la persona cancelara: sin agente de polkit no se pudo ni pedir la contraseña.
+            self._put("error", self._err(doc, "No polkit authentication agent is running · nothing changed"))
+        elif doc and doc.get("code") == "denied" and doc.get("reason") == "notAuthorized":
+            # pkexec no distingue «Cancelar» de «no concedida» (el agente de KDE da lo mismo): un aviso, sin afirmar.
+            self._put("notice", self._err(doc, "Authentication cancelled or not granted · nothing changed"))
         elif doc and doc.get("code") == "denied":
             self._put("notice", "Authentication cancelled · nothing changed")
         elif doc and doc.get("code") == "probe":

@@ -5,33 +5,44 @@ org.sumi.sddm.helper) o, para recuperar desde una TTY, con sudo.
     sumi-sddm-helper status [--json]          sin root: tema instalado, tema activo, archivos aplicados
     sumi-sddm-helper probe                    prueba el tema instalado como el usuario sddm (offscreen)
     sumi-sddm-helper apply                    paquete por la ENTRADA ESTÁNDAR (lo prepara `sumi-sddm system apply`)
-    sumi-sddm-helper reset | rollback
+    sumi-sddm-helper reset                    quita del tema la configuración y el wallpaper aplicados
+    sumi-sddm-helper rollback                 vuelve al estado aplicado anterior (en cadena: cada vez, uno más atrás)
     sumi-sddm-helper activate                 [Theme] Current=sumi en /etc/sddm.conf (efecto: la PRÓXIMA pantalla)
     sumi-sddm-helper deactivate [TEMA]        repone el tema anterior (o TEMA, si es uno instalado)
 
-Garantías (docs/FASE5-PLAN.md):
+Garantías (docs/FASE5-PLAN.md, docs/audits/STABILITY-SECURITY-BLOCK1-2026-11-29.md):
 - verbos fijos; ninguna ruta ni orden llega por argumentos; nunca abre archivos del usuario: lo suyo llega por stdin
 - revalida todo con la lectura estricta de sumiconf y comprueba las imágenes por su contenido
 - escribe sólo theme.conf.user y backgrounds/user.<ext> del tema, la clave [Theme] Current de /etc/sddm.conf y su
-  estado en /var/lib/sumi-sddm (0700); atómico, sin seguir enlaces, con respaldo previo y vuelta atrás
+  estado en /var/lib/sumi-sddm (0700); sin seguir enlaces
+- transacciones: todas las precondiciones se comprueban antes de tocar el tema; lo que se necesita para deshacer se
+  guarda antes (historial, bloques, diario `transaction.json`, estado nuevo) y el último paso es cambiar el tema o
+  /etc/sddm.conf. Si eso falla, se repone lo anterior; si se interrumpe, la siguiente operación lo completa o lo
+  deshace. Una respuesta `ok:false` nunca deja un cambio aplicado sin decirlo (`reverted` / `incomplete`)
+- historial: instantáneas numeradas con un contador persistente (UTC sólo informativo); `rollback` sigue la cadena de
+  padres y no crea instantáneas nuevas; el /etc/sddm.conf original se conserva en sddm.conf.original (nunca se
+  sobrescribe); los respaldos de versiones anteriores (backups/) se importan sin borrarlos
 - antes de tocar lo que verá el greeter, lo prueba como lo verá: una copia con el greeter real, como `sddm`
 - no reinicia SDDM, no toca PAM ni la autenticación; el registro no lleva valores de configuración
 - su propio código debe ser de root y no escribible por otros; si no, se niega a correr como root
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import io
 import json
 import os
 import pwd
 import re
+import secrets
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -65,12 +76,26 @@ THEME = THEMES / THEME_NAME
 SDDM_CONF = P("/etc/sddm.conf")
 CONF_DIRS = [P("/usr/lib/sddm/sddm.conf.d"), P("/etc/sddm.conf.d")]
 STATE = P("/var/lib/sumi-sddm")
+HISTORY = STATE / "history"              # instantáneas: <seq>-<UTC>-<tipo>-<azar>.json
+BLOBS = STATE / "blobs"                  # contenido por su sha256 (inmutable)
+LEGACY = STATE / "backups"               # respaldos de 0.6.5 y anteriores (se importan, no se borran)
+TXN = STATE / "transaction.json"         # diario de la operación en curso
+ORIGINAL_CONF = STATE / "sddm.conf.original"
 GREETER = "/usr/bin/sddm-greeter-qt6"
 SETPRIV = "/usr/bin/setpriv"
 THEME_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+ID_RE = re.compile(r"^(\d{10})-(\d{8}T\d{6}Z)-([a-z]+(?:-[a-z]+)*)-([0-9a-f]{6})$")
+SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+ABSENT = "absent"                        # en el diario: /etc/sddm.conf no existe (≠ archivo vacío)
+REL_RE = re.compile(r"^(theme\.conf\.user|backgrounds/user\.(jpg|png|webp))$")
 MAX_HEADER = 4096
 MAX_CONF = 64 * 1024
-KEEP_BACKUPS = 8
+STATE_FORMAT = 2
+SNAPSHOT_FORMAT = 2
+TXN_FORMAT = 1
+HISTORY_KEEP = 32                        # instantáneas que se conservan (la cadena del cursor, la última en podarse)
+HISTORY_BUDGET = 512 * 1024 * 1024       # bytes de bloques ÚNICOS del historial (deduplicados), objetivo
+SPACE_MARGIN = 1 << 20
 
 
 def verify_own_code() -> None:
@@ -103,8 +128,25 @@ class HelperError(Exception):
         self.extra = extra
 
 
+#: Lo que la operación hizo además de su verbo (recuperar una transacción, apartar un estado dañado): va en la
+#: respuesta, también si el verbo falla.
+NOTES: dict = {}
+
+
+def emit(doc: dict) -> None:
+    """La respuesta JSON. Si quien la pidió ya no escucha (la CLI se rindió y cerró la tubería), no es un error de
+    la operación: ya está hecha y registrada, y `status` la verá."""
+    try:
+        print(json.dumps(doc, ensure_ascii=False), flush=True)
+    except (BrokenPipeError, OSError):
+        try:
+            sys.stdout = open(os.devnull, "w")     # que el cierre del intérprete no vuelva a fallar
+        except OSError:
+            pass
+
+
 def out(obj: dict) -> None:
-    print(json.dumps({"ok": True, "api": API, **obj}, ensure_ascii=False))
+    emit({"ok": True, "api": API, **obj})
 
 
 def caller() -> str:
@@ -124,9 +166,24 @@ def log(verb: str, result: str) -> None:
         pass
 
 
+def describe(exc: BaseException) -> str:
+    """Una causa breve para un mensaje (sin contenido de archivos)."""
+    if isinstance(exc, OSError):
+        return exc.strerror or type(exc).__name__
+    return str(exc) or type(exc).__name__
+
+
+def utc_stamp(when: float | None = None) -> str:
+    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(time.time() if when is None else when))
+
+
 # ── Archivos: comprobaciones y escritura atómica ───────────────────────────────────────────────────────────────
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def hashes(files: dict[str, bytes]) -> dict[str, str]:
+    return {k: sha256(v) for k, v in files.items()}
 
 
 def check_dir(d: Path, what: str) -> None:
@@ -135,6 +192,19 @@ def check_dir(d: Path, what: str) -> None:
         raise HelperError(f"{what} ({d}) no es un directorio real", "io")
     if st.st_uid != OWNER or st.st_mode & 0o022:
         raise HelperError(f"{what} ({d}) no es de root o es escribible por otros", "io")
+
+
+def private_dir(d: Path) -> Path:
+    """Directorio de root 0700 dentro del estado (se crea si falta, y su entrada en el padre se hace durable)."""
+    try:
+        d.mkdir(mode=0o700)
+        fsync_dir(d.parent)
+    except FileExistsError:
+        pass
+    st = os.lstat(d)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or st.st_uid != OWNER or st.st_mode & 0o077:
+        raise HelperError(f"{d} debe ser un directorio de root con modo 0700", "io")
+    return d
 
 
 def read_regular(p: Path, limit: int) -> bytes | None:
@@ -157,6 +227,14 @@ def read_regular(p: Path, limit: int) -> bytes | None:
         os.close(fd)
 
 
+def fsync_dir(d: Path) -> None:
+    dfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
 def write_atomic(dest: Path, data: bytes, mode: int = 0o644, like: os.stat_result | None = None) -> None:
     """Temporal en el mismo directorio + fsync + rename; nunca a través de un enlace. Conserva modo/dueño de `like`."""
     if dest.is_symlink():
@@ -177,17 +255,64 @@ def write_atomic(dest: Path, data: bytes, mode: int = 0o644, like: os.stat_resul
         except FileNotFoundError:
             pass
         raise
-    dfd = os.open(dest.parent, os.O_RDONLY | os.O_DIRECTORY)
+    fsync_dir(dest.parent)
+
+
+def write_new(dest: Path, data: bytes, mode: int = 0o600) -> None:
+    """Crea `dest` con `data` de forma atómica SIN sobrescribir nunca: FileExistsError si ya existe (link(2))."""
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".sumi-tmp")
     try:
-        os.fsync(dfd)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        if IS_ROOT:
+            os.chown(tmp, 0, 0)
+        os.link(tmp, dest)
     finally:
-        os.close(dfd)
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+    fsync_dir(dest.parent)
+
+
+def quarantine(p: Path, label: str) -> str:
+    """Aparta `p` (dañado) con un nombre único, sin sobrescribir nada; devuelve el nombre nuevo."""
+    for _ in range(100):
+        name = f"{label}-{utc_stamp()}-{secrets.token_hex(3)}"
+        try:
+            os.link(p, p.parent / name, follow_symlinks=False)
+        except FileExistsError:
+            continue
+        os.unlink(p)
+        fsync_dir(p.parent)
+        return name
+    raise HelperError(f"no se pudo apartar {p}", "io")
+
+
+def require_writable(*dirs: Path) -> None:
+    for d in dirs:
+        if not os.access(d, os.W_OK | os.X_OK):
+            raise HelperError(f"{d}: sin permiso de escritura; no se ha cambiado nada", "io")
+
+
+def require_space(where: Path, needed: int) -> None:
+    try:
+        s = os.statvfs(where)
+    except OSError:
+        return
+    if s.f_bavail * s.f_frsize < needed + SPACE_MARGIN:
+        raise HelperError(f"no hay espacio suficiente en {where}; no se ha cambiado nada", "io", nospace=True)
 
 
 @contextmanager
 def locked():
     import fcntl
-    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not (STATE.exists() or STATE.is_symlink()):
+        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fsync_dir(STATE.parent)
     check_state_dir()
     fd = os.open(STATE / "lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
@@ -206,16 +331,540 @@ def check_state_dir() -> None:
         raise HelperError(f"{STATE} debe ser un directorio de root con modo 0700", "io")
 
 
-def load_state() -> dict:
-    data = read_regular(STATE / "state.json", 1 << 20)
+# ── Bloques (contenido por sha256) ─────────────────────────────────────────────────────────────────────────────
+def put_blob(data: bytes) -> str:
+    h = sha256(data)
+    p = private_dir(BLOBS) / h
+    old = read_regular(p, image.MAX_BYTES)
+    if old is not None and sha256(old) == h:
+        return h
+    if old is not None:
+        write_atomic(p, data, 0o600)      # dañado: se repara con el único contenido que su nombre admite
+        return h
     try:
-        return json.loads(data) if data else {}
+        write_new(p, data)
+    except FileExistsError:
+        pass
+    return h
+
+
+def get_blob(h, limit: int = image.MAX_BYTES) -> bytes:
+    if not isinstance(h, str) or not SHA_RE.match(h):
+        raise HelperError("referencia no válida en el historial", "io")
+    data = read_regular(BLOBS / h, limit)
+    if data is None or sha256(data) != h:
+        raise HelperError(f"el bloque {h[:12]}… del historial falta o está dañado", "io")
+    return data
+
+
+# ── Historial de instantáneas ──────────────────────────────────────────────────────────────────────────────────
+def valid_files(files) -> bool:
+    return isinstance(files, dict) and all(isinstance(k, str) and REL_RE.match(k) and isinstance(v, str)
+                                           and SHA_RE.match(v) for k, v in files.items())
+
+
+def parse_snapshot(p: Path) -> dict:
+    sid = p.name[:-5]
+    try:
+        m = json.loads(read_regular(p, 1 << 20) or b"null")
     except ValueError:
-        raise HelperError(f"{STATE / 'state.json'} está dañado", "io") from None
+        m = None
+    if isinstance(m, dict) and type(m.get("format")) is int and m["format"] > SNAPSHOT_FORMAT:
+        raise HelperError(f"el respaldo {sid} es de una versión más nueva de Sumi SDDM", "invalid")
+    ok = (isinstance(m, dict) and m.get("format") == SNAPSHOT_FORMAT and m.get("id") == sid
+          and type(m.get("seq")) is int and m["seq"] == int(sid[:10]) and isinstance(m.get("kind"), str)
+          and (m.get("parent") is None or (isinstance(m["parent"], str) and ID_RE.match(m["parent"])))
+          and (m.get("files") is None or valid_files(m["files"]))
+          and (m.get("sddmConf") is None or (isinstance(m["sddmConf"], str) and SHA_RE.match(m["sddmConf"])))
+          and (m.get("files") is not None or m.get("sddmConf") is not None))
+    if not ok:
+        raise HelperError(f"el respaldo {sid} está dañado", "io")
+    return m
+
+
+def load_history() -> tuple[dict[str, dict], dict[str, str]]:
+    """({id: instantánea válida}, {id: por qué no vale}). Nada dañado se borra ni se repara aquí."""
+    snaps: dict[str, dict] = {}
+    damaged: dict[str, str] = {}
+    if not HISTORY.exists() and not HISTORY.is_symlink():
+        return snaps, damaged
+    private_dir(HISTORY)
+    for p in sorted(HISTORY.iterdir()):
+        if p.name.startswith(".") or not p.name.endswith(".json") or not ID_RE.match(p.name[:-5]):
+            continue
+        try:
+            snaps[p.name[:-5]] = parse_snapshot(p)
+        except HelperError as exc:
+            damaged[p.name[:-5]] = str(exc)
+    return snaps, damaged
+
+
+def max_seq() -> int:
+    if not HISTORY.is_dir():
+        return 0
+    return max((int(p.name[:10]) for p in HISTORY.iterdir() if re.match(r"^\d{10}-", p.name)), default=0)
+
+
+def new_snapshot(st: dict, kind: str, parent: str | None, *, files: dict[str, str] | None = None,
+                 conf: str | None = None, origin: str | None = None, when: float | None = None,
+                 extra: dict | None = None) -> str:
+    """Escribe una instantánea nueva (nunca sobrescribe) y avanza el contador de `st`. Devuelve su id.
+
+    El orden lo da `seq` (contador persistente: el mayor entre el estado y los nombres que ya hay, más uno); la hora
+    UTC del nombre es sólo informativa. Una colisión de nombre prueba con el número siguiente."""
+    private_dir(HISTORY)
+    seq = max(int(st.get("seq") or 0), max_seq()) + 1
+    for _ in range(1000):
+        sid = f"{seq:010d}-{utc_stamp(when)}-{kind}-{secrets.token_hex(3)}"
+        m = {"format": SNAPSHOT_FORMAT, "id": sid, "seq": seq, "kind": kind, "time": utc_stamp(when),
+             "parent": parent, "files": files, "sddmConf": conf, "by": caller()}
+        if origin:
+            m["origin"] = origin
+        if extra:
+            m.update(extra)
+        try:
+            write_new(HISTORY / f"{sid}.json", json.dumps(m, indent=1, ensure_ascii=False).encode())
+        except FileExistsError:
+            seq += 1
+            continue
+        st["seq"] = seq
+        return sid
+    raise HelperError("no se pudo crear un identificador de respaldo único", "io")
+
+
+def chain(snaps: dict[str, dict], start: str | None) -> list[str]:
+    out, seen = [], set()
+    while start in snaps and start not in seen:
+        seen.add(start)
+        out.append(start)
+        start = snaps[start].get("parent")
+    return out
+
+
+def blobs_of(snaps: dict[str, dict], st: dict) -> set[str]:
+    used = {h for s in snaps.values() for h in (s.get("files") or {}).values()}
+    used |= {s["sddmConf"] for s in snaps.values() if s.get("sddmConf")}
+    if st.get("activateBlob"):
+        used.add(st["activateBlob"])
+    return used
+
+
+def blob_bytes(hs: set[str]) -> int:
+    total = 0
+    for h in hs:
+        try:
+            total += os.lstat(BLOBS / h).st_size
+        except OSError:
+            pass
+    return total
+
+
+def prune(st: dict) -> tuple[list[str], list[str]]:
+    """Límite doble: como mucho HISTORY_KEEP instantáneas y, como objetivo, HISTORY_BUDGET bytes de bloques ÚNICOS
+    (un wallpaper compartido por diez instantáneas cuenta una vez). Orden: primero lo que no está en la cadena del
+    cursor (ramas abandonadas, registros de /etc/sddm.conf), de lo más viejo a lo más nuevo; después los antepasados
+    más antiguos. Protegidos siempre: el cursor (el estado activo), activateBlob y sddm.conf.original (un archivo
+    aparte, fuera de esta cuenta). Con un diario pendiente no se poda nada (sus bloques pueden hacer falta).
+    Devuelve (lo borrado, avisos): nada se borra en silencio."""
+    if TXN.exists() or TXN.is_symlink():
+        return [], ["the history was not pruned because a transaction is still pending"]
+    snaps, damaged = load_history()
+    keep = chain(snaps, st.get("cursor"))
+    order = sorted((s for s in snaps if s not in keep), key=lambda s: snaps[s]["seq"]) + list(reversed(keep[1:]))
+    victims: list[str] = []
+    remaining = dict(snaps)
+    for s in order:
+        over_count = len(remaining) > HISTORY_KEEP
+        over_budget = blob_bytes(blobs_of(remaining, st)) > HISTORY_BUDGET
+        if not (over_count or over_budget):
+            break
+        victims.append(s)
+        remaining.pop(s)
+    for s in victims:
+        (HISTORY / f"{s}.json").unlink(missing_ok=True)
+    if victims:
+        fsync_dir(HISTORY)
+        log("prune", str(len(victims)))
+    warnings = []
+    if not damaged:          # con instantáneas ilegibles no se sabe qué bloques usan: no se borra ninguno
+        gc_blobs(st, remaining)
+    else:
+        warnings.append(f"{len(damaged)} unreadable history entries are kept for inspection; unused blocks "
+                        "were not cleaned up")
+    used = blob_bytes(blobs_of(remaining, st))
+    if used > HISTORY_BUDGET:
+        warnings.append(f"the history uses {used // (1 << 20)} MiB, over its {HISTORY_BUDGET // (1 << 20)} MiB "
+                        "budget, and the rest is protected (the active state and the activation copy)")
+    return victims, warnings
+
+
+def gc_blobs(st: dict, snaps: dict[str, dict]) -> None:
+    if not BLOBS.is_dir():
+        return
+    used = blobs_of(snaps, st)
+    gone = False
+    for p in BLOBS.iterdir():
+        if SHA_RE.match(p.name) and p.name not in used and p.is_file() and not p.is_symlink():
+            p.unlink()
+            gone = True
+    if gone:
+        fsync_dir(BLOBS)
+
+
+# ── Estado ─────────────────────────────────────────────────────────────────────────────────────────────────────
+def fresh_state() -> dict:
+    return {"format": STATE_FORMAT, "seq": 0, "cursor": None}
+
+
+def damaged_state(why: str) -> HelperError:
+    return HelperError(f"{STATE / 'state.json'} está dañado ({why}); no se ha cambiado nada. Para volver al tema "
+                       "anterior sin él: sumi-sddm-helper deactivate TEMA", "io", stateDamaged=True)
+
+
+def valid_state(st) -> bool:
+    return (isinstance(st, dict) and st.get("format") == STATE_FORMAT and type(st.get("seq")) is int
+            and st["seq"] >= 0 and (st.get("cursor") is None or (isinstance(st["cursor"], str)
+                                                                  and bool(ID_RE.match(st["cursor"]))))
+            and (st.get("activateBlob") is None or (isinstance(st["activateBlob"], str)
+                                                    and bool(SHA_RE.match(st["activateBlob"])))))
+
+
+def read_state() -> dict | None:
+    """El estado tal cual (formato 2), {} de una versión anterior (formato 1), o None si no hay."""
+    data = read_regular(STATE / "state.json", 1 << 20)
+    if data is None:
+        return None
+    try:
+        st = json.loads(data)
+    except ValueError:
+        raise damaged_state("no es JSON") from None
+    if not isinstance(st, dict):
+        raise damaged_state("no es un objeto")
+    fmt = st.get("format")
+    if fmt is None:
+        return st                                   # formato 1 (0.6.5 y anteriores)
+    if type(fmt) is int and fmt > STATE_FORMAT:
+        raise HelperError(f"{STATE / 'state.json'} es de una versión más nueva de Sumi SDDM; no se ha cambiado nada",
+                          "invalid")
+    if not valid_state(st):
+        raise damaged_state("campos no válidos")
+    return st
 
 
 def save_state(st: dict) -> None:
     write_atomic(STATE / "state.json", json.dumps(st, indent=1, ensure_ascii=False).encode(), mode=0o600)
+
+
+def prepare_state(allow_quarantine: bool = False) -> dict:
+    """Estado listo para una operación: migra el de 0.6.5 si hace falta. Uno dañado detiene la operación antes de
+    tocar nada, salvo `deactivate TEMA` (recuperación), que lo aparta con otro nombre y sigue con uno nuevo."""
+    try:
+        st = read_state()
+    except HelperError as exc:
+        if not (allow_quarantine and exc.extra.get("stateDamaged")):
+            raise
+        NOTES["stateQuarantined"] = quarantine(STATE / "state.json", "state.json.damaged")
+        log("state", "quarantined")
+        st = None
+    if st is not None and st.get("format") == STATE_FORMAT:
+        return st
+    legacy = LEGACY.is_dir() and not LEGACY.is_symlink()
+    if st is None and not legacy:
+        return fresh_state()
+    st = migrate_legacy(st or {})
+    save_state(st)
+    log("migrate", f"imported:{len(st['migrated']['imported'])} skipped:{len(st['migrated']['skipped'])}")
+    return st
+
+
+def save_original(data: bytes, source: str, st: dict, existed: bool | None = None) -> None:
+    """El /etc/sddm.conf de antes de que el helper lo tocara por primera vez. Se escribe una vez y nunca más.
+    `existed` (desde el bloque 1.3): False = no había archivo (sddm.conf.original queda vacío, pero no es «vacío»);
+    None = no se sabe (respaldos legados: uno vacío no prueba que no existiera)."""
+    kept = read_regular(ORIGINAL_CONF, 1 << 20)
+    if kept is None:
+        try:
+            write_new(ORIGINAL_CONF, data, 0o600)
+            kept = data
+        except FileExistsError:
+            kept = read_regular(ORIGINAL_CONF, 1 << 20) or b""
+            source = "earlier"
+    else:
+        source = "earlier"
+    info = {"file": ORIGINAL_CONF.name, "sha256": sha256(kept), "source": source, "time": utc_stamp()}
+    if existed is not None and source != "earlier":
+        info["existed"] = existed
+    st.setdefault("originalSddmConf", info)
+
+
+def legacy_manifest(d: Path) -> dict | None:
+    try:
+        m = json.loads(read_regular(d / "manifest.json", 1 << 20) or b"null")
+    except (HelperError, ValueError):
+        return None
+    ok = (isinstance(m, dict) and m.get("kind") in ("apply", "reset", "rollback", "activate", "deactivate")
+          and type(m.get("time")) in (int, float) and isinstance(m.get("files"), dict)
+          and (m.get("sddmConf") is None or (isinstance(m["sddmConf"], str) and SHA_RE.match(m["sddmConf"]))))
+    return m if ok else None
+
+
+def migrate_legacy(old: dict) -> dict:
+    """Importa los respaldos de 0.6.5 (backups/<fecha>-<tipo>-<azar>/) al historial, en orden de su `time`.
+
+    Los de apply/reset/rollback son estados del tema y forman la cadena inicial (el más antiguo, la raíz); los de
+    activate/deactivate guardan /etc/sddm.conf. Cada archivo se comprueba con su sha256; uno que no cuadra se omite y
+    se informa. backups/ no se modifica."""
+    st = fresh_state()
+    for k in ("previousTheme", "previousInFile", "activatedConf", "lastChange"):
+        if k in old:
+            st[k] = old[k]
+    imported, skipped, entries = [], [], []
+    if LEGACY.is_dir() and not LEGACY.is_symlink():
+        for d in LEGACY.iterdir():
+            if d.is_symlink() or not d.is_dir():
+                continue
+            m = legacy_manifest(d)
+            if m is None:
+                skipped.append(d.name)
+            else:
+                entries.append((float(m["time"]), d.name, d, m))
+    entries.sort(key=lambda e: (e[0], e[1]))
+    parent, original = None, ORIGINAL_CONF.exists()
+    # Una migración cortada a medias deja instantáneas legacy-*: al repetirla se reutilizan (mismo origen, mismo
+    # padre, mismo contenido) en vez de duplicarlas.
+    done: dict[str, list[dict]] = {}
+    for s in load_history()[0].values():
+        if str(s["kind"]).startswith("legacy-") and isinstance(s.get("origin"), str):
+            done.setdefault(s["origin"], []).append(s)
+
+    def reuse(name, par, files, conf) -> str | None:
+        return next((s["id"] for s in done.get(name, []) if s.get("parent") == par and s.get("files") == files
+                     and s.get("sddmConf") == conf), None)
+    for when, name, d, m in entries:
+        try:
+            files = {}
+            for rel, row in m["files"].items():
+                if not REL_RE.match(rel) or not isinstance(row, dict) or not isinstance(row.get("name"), str) \
+                        or "/" in row["name"]:
+                    raise HelperError("entrada no válida")
+                data = read_regular(d / row["name"], image.MAX_BYTES)
+                if data is None or sha256(data) != row.get("sha256"):
+                    raise HelperError("archivo ausente o alterado")
+                files[rel] = put_blob(data)
+            conf = None
+            if m.get("sddmConf"):
+                conf = read_regular(d / "sddm.conf", 1 << 20)
+                if conf is None or sha256(conf) != m["sddmConf"]:
+                    raise HelperError("sddm.conf ausente o alterado")
+            if m["kind"] in ("apply", "reset", "rollback"):
+                parent = reuse(name, parent, files, None) or \
+                    new_snapshot(st, "legacy-" + m["kind"], parent, files=files, origin=name, when=when)
+            elif conf is not None:
+                blob = put_blob(conf)
+                if not reuse(name, None, None, blob):
+                    new_snapshot(st, "legacy-" + m["kind"], None, conf=blob, origin=name, when=when)
+                if m["kind"] == "activate" and not original:
+                    save_original(conf, f"legacy:{name}", st)
+                    original = True
+                if name == old.get("activateBackup"):
+                    st["activateBlob"] = sha256(conf)
+            imported.append(name)
+        except HelperError:
+            skipped.append(name)
+    st["cursor"] = parent
+    st["migrated"] = {"from": 1, "time": utc_stamp(), "imported": imported, "skipped": skipped}
+    return st
+
+
+# ── Transacciones ──────────────────────────────────────────────────────────────────────────────────────────────
+def discard_txn(created: list[str]) -> None:
+    for sid in created:
+        if ID_RE.match(sid):
+            (HISTORY / f"{sid}.json").unlink(missing_ok=True)
+    if created and HISTORY.is_dir():
+        fsync_dir(HISTORY)
+    TXN.unlink(missing_ok=True)
+    fsync_dir(STATE)
+
+
+def conf_hash(data: bytes | None) -> str:
+    return ABSENT if data is None else sha256(data)
+
+
+def conf_now() -> str:
+    data, like = read_sddm_conf()
+    return ABSENT if like is None else sha256(data)
+
+
+def remove_conf() -> None:
+    """Deja /etc/sddm.conf como «no existe»: sólo un archivo regular de root, nunca a través de un enlace."""
+    try:
+        st = os.lstat(SDDM_CONF)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != OWNER:
+        raise HelperError(f"{SDDM_CONF}: no es un archivo regular de root; no se borra", "io")
+    SDDM_CONF.unlink()
+    fsync_dir(SDDM_CONF.parent)
+
+
+def put_conf(data: bytes | None, like: os.stat_result | None) -> None:
+    if data is None:
+        remove_conf()
+    else:
+        write_atomic(SDDM_CONF, data, 0o644, like)
+
+
+def transaction(verb: str, before: dict, after: dict, *, theme=None, conf=None, created=()) -> list[str]:
+    """Cambia el tema (theme = (archivos antes, archivos después)) o /etc/sddm.conf (conf = (antes, después,
+    stat de referencia, comprobación); antes/después None = el archivo no existe) de forma recuperable. Devuelve
+    avisos (nunca errores tras el cambio).
+
+    1. diario `transaction.json` (antes/después por hash, estado antes/después, instantáneas creadas)
+    2. state.json = estado después
+    3. el cambio (lo único que ve el greeter) y su comprobación
+    4. se borra el diario
+    Un fallo en 1–2: no se ha tocado el tema. En 3: se repone lo anterior y el estado (`reverted`); si ni eso se
+    puede, `incomplete` y el diario queda para que la próxima operación lo complete o lo deshaga."""
+    created = list(created)
+    txn = {"format": TXN_FORMAT, "id": secrets.token_hex(8), "verb": verb, "time": utc_stamp(),
+           "stateBefore": before, "stateAfter": after, "created": created,
+           "theme": {"before": hashes(theme[0]), "after": hashes(theme[1])} if theme else None,
+           "sddmConf": {"before": conf_hash(conf[0]), "after": conf_hash(conf[1])} if conf else None}
+    if theme:
+        for files in theme:
+            for data in files.values():
+                put_blob(data)
+    try:
+        write_atomic(TXN, json.dumps(txn, indent=1, ensure_ascii=False).encode(), 0o600)
+        save_state(after)
+    except BaseException as exc:
+        # state.json se escribe de forma atómica: si falló, sigue siendo el de antes. Sólo sobra el diario.
+        try:
+            discard_txn(created)
+        except Exception:
+            pass
+        if isinstance(exc, Exception) and not isinstance(exc, HelperError):
+            raise HelperError(f"{verb}: no se pudo preparar el cambio ({describe(exc)}); no se ha cambiado nada",
+                              "io") from exc
+        raise
+    try:
+        if theme:
+            install_user_files(theme[1])
+        if conf:
+            put_conf(conf[1], conf[2])
+            conf[3]()
+    except Exception as exc:
+        try:
+            if theme:
+                install_user_files(theme[0])
+            if conf:
+                put_conf(conf[0], conf[2])
+            save_state(before)
+            discard_txn(created)
+        except Exception:
+            log(verb, "incomplete")
+            raise HelperError(f"{verb}: el cambio quedó a medias ({describe(exc)}) y no se pudo deshacer; la "
+                              "próxima operación del helper lo completará o lo deshará. Compruébalo con "
+                              "`sumi-sddm system status`", "io", incomplete=True, transaction=txn["id"]) from exc
+        if isinstance(exc, HelperError):
+            exc.extra["reverted"] = True
+            raise
+        raise HelperError(f"{verb}: {describe(exc)}; se ha repuesto lo anterior y no se ha cambiado nada", "io",
+                          reverted=True) from exc
+    try:
+        TXN.unlink()
+        fsync_dir(STATE)
+    except OSError:
+        return ["the transaction journal could not be removed; the next helper operation will clean it up"]
+    return []
+
+
+def valid_txn(t) -> bool:
+    def side(x):
+        return x is None or (isinstance(x, dict) and set(x) == {"before", "after"})
+    return (isinstance(t, dict) and t.get("format") == TXN_FORMAT and isinstance(t.get("id"), str)
+            and isinstance(t.get("verb"), str) and valid_state(t.get("stateBefore"))
+            and valid_state(t.get("stateAfter")) and isinstance(t.get("created"), list)
+            and all(isinstance(s, str) and ID_RE.match(s) for s in t["created"])
+            and side(t.get("theme")) and side(t.get("sddmConf"))
+            and (t.get("theme") is None or (valid_files(t["theme"]["before"]) and valid_files(t["theme"]["after"])))
+            and (t.get("sddmConf") is None or all(isinstance(v, str) and (v == ABSENT or SHA_RE.match(v))
+                                                  for v in t["sddmConf"].values())))
+
+
+TEMP_RE = re.compile(r"^\..+\.sumi-tmp$")
+
+
+def sweep_temps() -> int:
+    """Temporales que dejó una escritura cortada (`.<nombre>.<azar>.sumi-tmp`, `work/incoming-*`). Sólo en los
+    directorios del helper, sólo archivos regulares propios, con el bloqueo tomado (nadie más escribe)."""
+    gone = 0
+    places = [(d, TEMP_RE) for d in (THEME, THEME / "backgrounds", STATE, HISTORY, BLOBS, SDDM_CONF.parent)]
+    places.append((STATE / "work", re.compile(r"^incoming-")))
+    for d, pattern in places:
+        try:
+            entries = list(d.iterdir()) if d.is_dir() and not d.is_symlink() else []
+        except OSError:
+            continue
+        for f in entries:
+            try:
+                st = os.lstat(f)
+            except OSError:
+                continue
+            if pattern.match(f.name) and stat.S_ISREG(st.st_mode) and st.st_uid == OWNER:
+                f.unlink()
+                gone += 1
+    if gone:
+        log("sweep", str(gone))
+    return gone
+
+
+def recover_pending() -> dict | None:
+    """Termina una operación interrumpida (queda su diario). Se mira lo que hay de verdad:
+    - el tema (o /etc/sddm.conf) ya es el «después» → se completa: estado después
+    - es el «antes» → se deshace: estado antes
+    - es otra cosa (a medias) → el tema se repone desde los bloques del «antes»; /etc/sddm.conf, que se escribe de
+      una vez, sólo puede ser otra cosa si alguien lo editó después: se deja como está
+    Un diario ilegible se aparta: la siguiente instantánea recoge el tema tal como esté."""
+    if not (TXN.exists() or TXN.is_symlink()):
+        return None
+    try:
+        txn = json.loads(read_regular(TXN, 1 << 22) or b"null")
+    except (HelperError, ValueError):
+        txn = None
+    if not valid_txn(txn):
+        name = quarantine(TXN, "transaction.json.damaged")
+        log("recover", "quarantined")
+        return {"action": "quarantined", "file": name}
+    action = "reverted"
+    if txn["theme"]:
+        try:
+            now = hashes(user_files())
+        except HelperError:
+            now = None                              # ilegible (p. ej. un enlace): no se toca
+        if now == txn["theme"]["after"]:
+            action = "completed"
+        elif now != txn["theme"]["before"]:
+            try:
+                if now is None:
+                    raise HelperError("tema ilegible")
+                check_theme()                       # como cualquier verbo: nada se escribe en un tema dudoso
+                install_user_files({rel: get_blob(h) for rel, h in txn["theme"]["before"].items()})
+            except HelperError:
+                action = "kept"
+    if txn["sddmConf"]:
+        now = conf_now()
+        action = "completed" if now == txn["sddmConf"]["after"] else \
+            "reverted" if now == txn["sddmConf"]["before"] else "kept"
+    save_state(txn["stateAfter"] if action == "completed" else txn["stateBefore"])
+    if action == "completed":
+        TXN.unlink()
+        fsync_dir(STATE)
+    else:
+        discard_txn(txn["created"])
+    log("recover", f"{txn['verb']}:{action}")
+    return {"action": action, "verb": txn["verb"], "transaction": txn["id"]}
 
 
 # ── El tema instalado y los archivos del usuario dentro de él ──────────────────────────────────────────────────
@@ -248,7 +897,10 @@ def user_files() -> dict[str, bytes]:
 
 
 def install_user_files(files: dict[str, bytes]) -> None:
-    """Deja en el tema EXACTAMENTE estos archivos de usuario (y quita los user.* que sobren)."""
+    """Deja en el tema EXACTAMENTE estos archivos de usuario (y quita los user.* que sobren).
+
+    Orden: imágenes nuevas → conf → quitar lo que sobra. Cada paso es atómico y todos los estados intermedios son
+    cargables por el greeter (la conf vieja sigue teniendo su imagen hasta el final)."""
     current = user_files()
     if any(k.startswith("backgrounds/") for k in files):
         bg = THEME / "backgrounds"
@@ -256,64 +908,102 @@ def install_user_files(files: dict[str, bytes]) -> None:
             bg.mkdir(mode=0o755)
             if IS_ROOT:
                 os.chown(bg, 0, 0)
+            fsync_dir(THEME)
         check_dir(bg, "backgrounds del tema")
-    for rel, data in files.items():
-        write_atomic(THEME / rel, data, 0o644)
+    for rel in sorted(files, key=lambda r: r == "theme.conf.user"):
+        write_atomic(THEME / rel, files[rel], 0o644)
+    removed_from = set()
     for rel in current:
         if rel not in files:
             p = THEME / rel
             if p.is_file() and not p.is_symlink():
                 p.unlink()
-    got = user_files()
-    if {k: sha256(v) for k, v in got.items()} != {k: sha256(v) for k, v in files.items()}:
+                removed_from.add(p.parent)
+    for d in removed_from:                  # un unlink no es durable hasta el fsync de su directorio
+        fsync_dir(d)
+    if hashes(user_files()) != hashes(files):
         raise HelperError("lo escrito no coincide con lo esperado", "io")
 
 
-# ── Respaldos ──────────────────────────────────────────────────────────────────────────────────────────────────
-def backup(kind: str, files: dict[str, bytes], sddm_conf: bytes | None = None) -> Path:
-    root = STATE / "backups"
-    root.mkdir(mode=0o700, exist_ok=True)
-    d = Path(tempfile.mkdtemp(dir=root, prefix=time.strftime("%Y%m%d-%H%M%S-") + kind + "-"))
-    manifest = {"kind": kind, "time": time.time(), "files": {}, "sddmConf": None}
+def ensure_current(st: dict) -> str:
+    """Id de la instantánea que es el tema tal como está. Si el cursor no lo describe (primera vez, migración, un
+    cambio hecho a mano), se crea una («baseline»/«external») con el cursor de padre y se guarda: nada se pierde."""
+    snaps, damaged = load_history()
+    found = user_files()
+    now = hashes(found)
+    cur = st.get("cursor")
+    if cur in snaps and snaps[cur].get("files") == now:
+        return cur
+    parent = cur if (cur in snaps or cur in damaged) else None
+    # Una operación anterior pudo crearla y cortarse antes de guardar el estado: se reutiliza, no se duplica.
+    again = [s for s in snaps.values() if s["kind"] in ("external", "baseline") and s.get("parent") == parent
+             and s.get("files") == now]
+    if again:
+        sid = max(again, key=lambda s: s["seq"])["id"]
+    else:
+        for data in found.values():
+            put_blob(data)
+        sid = new_snapshot(st, "external" if cur else "baseline", parent, files=now)
+    st["cursor"] = sid
+    save_state(st)
+    return sid
+
+
+def preflight_theme(files: dict[str, bytes]) -> None:
+    """Precondiciones de espacio y permisos antes de escribir nada."""
+    dirs = [THEME, STATE] + ([THEME / "backgrounds"] if (THEME / "backgrounds").is_dir() else [])
+    require_writable(*dirs)
+    need = sum(len(d) for d in files.values())
+    require_space(THEME, need)
+    require_space(STATE, need)
+
+
+def preflight_conf(*datas: bytes) -> None:
+    require_writable(SDDM_CONF.parent, STATE)
+    need = sum(len(d) for d in datas)
+    require_space(SDDM_CONF.parent, need)
+    require_space(STATE, need)
+
+
+def validate_restorable(files: dict[str, bytes]) -> None:
+    """Un estado del historial se revalida como si llegara por `apply` (el esquema pudo cambiar desde entonces)."""
+    schema = Schema.load()
+    bg = ""
     for rel, data in files.items():
-        name = rel.replace("/", "__")
-        write_atomic(d / name, data, 0o600)
-        manifest["files"][rel] = {"name": name, "sha256": sha256(data)}
-    if sddm_conf is not None:
-        write_atomic(d / "sddm.conf", sddm_conf, 0o600)
-        manifest["sddmConf"] = sha256(sddm_conf)
-    write_atomic(d / "manifest.json", json.dumps(manifest, indent=1).encode(), 0o600)
-    entries = sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink())
-    for old in entries[:-KEEP_BACKUPS]:
-        shutil.rmtree(old)
-    return d
-
-
-def latest_backup(kinds: tuple[str, ...]) -> tuple[Path, dict] | None:
-    root = STATE / "backups"
-    if not root.is_dir():
-        return None
-    for d in sorted((p for p in root.iterdir() if p.is_dir() and not p.is_symlink()), reverse=True):
-        m = json.loads(read_regular(d / "manifest.json", 1 << 20) or b"{}")
-        if m.get("kind") in kinds:
-            return d, m
-    return None
-
-
-def backup_files(d: Path, m: dict) -> dict[str, bytes]:
-    files = {}
-    for rel, row in m["files"].items():
-        data = read_regular(d / row["name"], image.MAX_BYTES)
-        if data is None or sha256(data) != row["sha256"]:
-            raise HelperError(f"el respaldo {d.name} está incompleto o alterado", "io")
-        files[rel] = data
-    return files
+        if not REL_RE.match(rel):
+            raise HelperError(f"el estado anterior contiene «{rel}»; no se ha cambiado nada", "invalid")
+        if rel != "theme.conf.user":
+            try:
+                kind = inspect_bytes(data).kind
+            except HelperError as exc:
+                raise HelperError(f"la imagen del estado anterior no vale ({exc}); no se ha cambiado nada",
+                                  "invalid") from None
+            if kind != rel.rsplit(".", 1)[1]:
+                raise HelperError("la imagen del estado anterior no es del tipo de su nombre", "invalid")
+    if "theme.conf.user" in files:
+        try:
+            values = ini.validate(schema, ini.parse(files["theme.conf.user"].decode("utf-8")))
+        except (ConfigError, UnicodeDecodeError) as exc:
+            raise HelperError(f"el estado anterior no es compatible con esta versión ({exc}); no se ha cambiado "
+                              "nada", "invalid") from None
+        bg = values.get("background", "")
+    if bg.startswith("backgrounds/") and bg not in files:
+        raise HelperError("el estado anterior apunta a una imagen que no guarda; no se ha cambiado nada", "invalid")
+    if bg.startswith("/"):
+        try:
+            image.inspect(Path(bg))
+        except ConfigError as exc:
+            raise HelperError(f"el estado anterior usa {bg}, que ya no vale ({exc}); no se ha cambiado nada",
+                              "invalid") from None
 
 
 # ── Prueba con el greeter real, como el usuario sddm ───────────────────────────────────────────────────────────
 def journal_lines(pid: int, since: str) -> list[str]:
-    p = subprocess.run(["/usr/bin/journalctl", "--no-pager", "-o", "cat", f"_PID={pid}", "--since", since],
-                       capture_output=True, text=True, timeout=30)
+    try:
+        p = subprocess.run(["/usr/bin/journalctl", "--no-pager", "-o", "cat", f"_PID={pid}", "--since", since],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
     return p.stdout.splitlines()
 
 
@@ -331,7 +1021,10 @@ def run_probe(theme_dir: Path, conf_text: str | None) -> dict:
             cmd = ["/usr/bin/env", "-i", f"PATH={os.environ.get('PATH', '/usr/bin')}", *env, TEST_PROBE,
                    "--test-mode", "--theme", str(theme_dir)]
         else:
-            u = pwd.getpwnam("sddm")
+            try:
+                u = pwd.getpwnam("sddm")
+            except KeyError:
+                raise HelperError("no existe el usuario «sddm»: ¿está instalado SDDM?", "missing") from None
             os.chown(runtime, u.pw_uid, u.pw_gid)
             os.chmod(runtime, 0o700)
             cmd = [SETPRIV, f"--reuid={u.pw_uid}", f"--regid={u.pw_gid}", "--init-groups", "--no-new-privs", "--",
@@ -350,6 +1043,7 @@ def run_probe(theme_dir: Path, conf_text: str | None) -> dict:
             stdout, _ = proc.communicate()
         lines = [l for l in (stdout or "").splitlines() if l.strip()]
         if not TEST_PROBE or not any(probe.READY in l for l in lines):
+            j: list[str] = []
             for _ in range(10):
                 j = journal_lines(proc.pid, since)
                 if any(probe.READY in l for l in j) or TEST_PROBE:
@@ -409,7 +1103,8 @@ def read_package(stream) -> dict[str, bytes]:
         h = json.loads(header)
     except ValueError:
         raise HelperError("cabecera de entrada no válida", "invalid") from None
-    if not isinstance(h, dict) or set(h) != {"format", "conf", "image"} or h["format"] != 1:
+    if not isinstance(h, dict) or set(h) != {"format", "conf", "image"} or type(h["format"]) is not int \
+            or h["format"] != 1:
         raise HelperError("formato de entrada no admitido", "invalid")
     n = h["conf"]
     if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= MAX_CONF:
@@ -460,8 +1155,7 @@ def read_package(stream) -> dict[str, bytes]:
 
 def inspect_bytes(data: bytes) -> image.ImageInfo:
     """Comprueba la imagen desde un archivo temporal privado (0600, propio), no desde ninguna ruta del usuario."""
-    work = STATE / "work"
-    work.mkdir(mode=0o700, exist_ok=True)
+    work = private_dir(STATE / "work")
     fd, tmp = tempfile.mkstemp(dir=work, prefix="incoming-")
     try:
         os.write(fd, data)
@@ -572,10 +1266,14 @@ def v_status(_args) -> dict:
         except HelperError as exc:
             st["appliedError"] = str(exc)
     try:
-        s = load_state()
+        s = read_state() or {}
         st["previousTheme"] = s.get("previousTheme")
         st["lastChange"] = s.get("lastChange")
-    except (HelperError, PermissionError):
+        # Sólo legible como root (el estado es 0700): para diagnosticar desde una TTY.
+        st["pendingTransaction"] = TXN.exists()
+        if s.get("format") == STATE_FORMAT:
+            st["historyCursor"] = s.get("cursor")
+    except (HelperError, OSError):
         pass
     return st
 
@@ -586,44 +1284,90 @@ def v_probe(_args) -> dict:
     return {"probe": r}
 
 
+def change_theme(verb: str, st: dict, files: dict[str, bytes]) -> dict:
+    """apply/reset: el tema pasa a tener `files`. Nueva instantánea hija de la actual (también tras un rollback: los
+    estados posteriores al rollback quedan como una rama aparte en el historial)."""
+    old = user_files()
+    if hashes(old) == hashes(files):
+        return {"changed": False}
+    preflight_theme(files)
+    cur = ensure_current(st)
+    before = copy.deepcopy(st)
+    after = copy.deepcopy(st)
+    sid = new_snapshot(after, verb, cur, files={rel: put_blob(d) for rel, d in files.items()})
+    after["cursor"] = sid
+    after["lastChange"] = {"verb": verb, "time": time.time(), "backup": cur, "snapshot": sid, "by": caller()}
+    warnings = transaction(verb, before, after, theme=(old, files), created=[sid])
+    res = {"changed": True, "backup": cur, "snapshot": sid}
+    return finish(after, res, warnings)
+
+
+def finish(st: dict, res: dict, warnings: list[str]) -> dict:
+    """Tras un cambio ya hecho y registrado: podar el historial (lo podado se informa) sin convertir un fallo en
+    error: el cambio está aplicado."""
+    try:
+        pruned, more = prune(st)
+        if pruned:
+            res["pruned"] = pruned
+        warnings += more
+    except (OSError, HelperError) as exc:
+        warnings.append(f"the history could not be pruned ({describe(exc)})")
+    if warnings:
+        res["warnings"] = warnings
+    return res
+
+
 def v_apply(_args) -> dict:
     check_theme()
+    st = prepare_state()
     files = read_package(sys.stdin.buffer)
     r = require_probe(files)
-    old = user_files()
-    if {k: sha256(v) for k, v in old.items()} == {k: sha256(v) for k, v in files.items()}:
-        return {"changed": False, "probe": r, "applied": {k: sha256(v) for k, v in files.items()}}
-    b = backup("apply", old)
-    install_user_files(files)
-    record("apply", b)
-    return {"changed": True, "probe": r, "backup": b.name, "applied": {k: sha256(v) for k, v in files.items()}}
+    res = change_theme("apply", st, files)
+    return {**res, "probe": r, "applied": hashes(files)}
 
 
 def v_reset(_args) -> dict:
     check_theme()
-    old = user_files()
-    if not old:
-        return {"changed": False}
-    b = backup("reset", old)
-    install_user_files({})
-    record("reset", b)
-    return {"changed": True, "backup": b.name}
+    st = prepare_state()
+    return change_theme("reset", st, {})
 
 
 def v_rollback(_args) -> dict:
+    """Un paso atrás en la cadena de padres. No crea instantáneas (la de recuperación no puede ser el próximo
+    destino): sólo mueve el cursor. Sin padre, o con el padre dañado o incompatible, no se toca nada."""
     check_theme()
-    found = latest_backup(("apply", "reset", "rollback"))
-    if not found:
-        raise HelperError("no hay respaldo al que volver", "missing")
-    d, m = found
-    files = backup_files(d, m)
+    st = prepare_state()
+    snaps, damaged = load_history()
+    cursor = st.get("cursor")
+    in_sync = cursor in snaps and snaps[cursor].get("files") == hashes(user_files())
+    # Si el tema no es el del cursor (cambio a mano, migración), el estado actual será una instantánea nueva hija
+    # del cursor y el destino, el propio cursor. Se decide antes de escribir nada.
+    target = snaps[cursor].get("parent") if in_sync else cursor
+    if target is None:
+        raise HelperError("no hay ningún estado anterior al que volver; no se ha cambiado nada", "missing",
+                          noHistory=True)
+    if target in damaged:
+        raise HelperError(f"el estado anterior está dañado ({damaged[target]}); no se ha cambiado nada", "io")
+    if target not in snaps:
+        raise HelperError("el estado anterior ya no está en el historial; no se ha cambiado nada", "missing",
+                          noHistory=True)
+    t = snaps[target]
+    if t.get("files") is None:
+        raise HelperError(f"el estado anterior ({target}) no es un estado del tema; no se ha cambiado nada", "io")
+    files = {rel: get_blob(h) for rel, h in t["files"].items()}
+    validate_restorable(files)
     r = require_probe(files)
     old = user_files()
-    b = backup("rollback", old)      # deshacer el deshacer también es posible
-    install_user_files(files)
-    shutil.rmtree(d)                 # consumido: el siguiente rollback va al anterior
-    record("rollback", b)
-    return {"changed": True, "probe": r, "restored": d.name, "backup": b.name}
+    preflight_theme(files)
+    cur = ensure_current(st)
+    before, after = copy.deepcopy(st), copy.deepcopy(st)
+    after["cursor"] = target
+    after["lastChange"] = {"verb": "rollback", "time": time.time(), "backup": cur, "snapshot": target,
+                           "by": caller()}
+    warnings = transaction("rollback", before, after, theme=(old, files))
+    res = {"changed": True, "probe": r, "restored": target, "backup": cur,
+           "canRollback": t.get("parent") in snaps}
+    return finish(after, res, warnings)
 
 
 def v_activate(_args) -> dict:
@@ -631,21 +1375,28 @@ def v_activate(_args) -> dict:
     theme, _where = effective_theme()
     if theme == THEME_NAME:
         return {"changed": False, "activeTheme": theme}
+    st = prepare_state()
     r = require_probe(user_files())
     data, like = read_sddm_conf()
+    existed = like is not None
     new = set_current(data, THEME_NAME)
-    b = backup("activate", {}, data)
-    st = load_state()
-    st.update({"previousTheme": theme, "previousInFile": current_in(data), "activatedConf": sha256(new),
-               "activateBackup": b.name})
-    save_state(st)
-    write_atomic(SDDM_CONF, new, 0o644, like)
-    after, _ = effective_theme()
-    if after != THEME_NAME:
-        write_atomic(SDDM_CONF, data, 0o644, like)
-        raise HelperError(f"tras escribir, el tema efectivo sigue siendo «{after}»; se ha repuesto el archivo", "io")
-    record("activate", b)
-    return {"changed": True, "activeTheme": after, "previousTheme": theme, "probe": r, "backup": b.name}
+    preflight_conf(data, new)
+    blob = put_blob(data)
+    before, after = copy.deepcopy(st), copy.deepcopy(st)
+    save_original(data, "activate", after, existed)
+    rec = new_snapshot(after, "activate", None, conf=blob, extra={"sddmConfExisted": existed})
+    after.update({"previousTheme": theme, "previousInFile": current_in(data), "activatedConf": sha256(new),
+                  "activateBlob": blob, "activateExisted": existed,
+                  "lastChange": {"verb": "activate", "time": time.time(), "backup": rec, "by": caller()}})
+
+    def check() -> None:
+        now, _ = effective_theme()
+        if now != THEME_NAME:
+            raise HelperError(f"tras escribir, el tema efectivo sigue siendo «{now}»; se ha repuesto el archivo", "io")
+    warnings = transaction("activate", before, after, conf=(data if existed else None, new, like, check),
+                           created=[rec])
+    res = {"changed": True, "activeTheme": THEME_NAME, "previousTheme": theme, "probe": r, "backup": rec}
+    return finish(after, res, warnings)
 
 
 def v_deactivate(args) -> dict:
@@ -656,13 +1407,23 @@ def v_deactivate(args) -> dict:
     theme, _ = effective_theme()
     if theme != THEME_NAME and target is None:
         return {"changed": False, "activeTheme": theme}
-    st = load_state()
+    st = prepare_state(allow_quarantine=target is not None)
     data, like = read_sddm_conf()
+    existed = like is not None
     orig = None
-    if target is None and st.get("activatedConf") == sha256(data) and st.get("activateBackup"):
-        # Nadie tocó el archivo desde la activación: se repone exactamente el de antes (si su respaldo sigue).
-        orig = read_regular(STATE / "backups" / st["activateBackup"] / "sddm.conf", 1 << 20)
-    if orig is not None:
+    restore_absent = False
+    if target is None and st.get("activatedConf") == sha256(data) and st.get("activateExisted") is False:
+        # Antes de activar no había archivo (sabido con certeza, desde el bloque 1.3): se repone su ausencia.
+        restore_absent = True
+    elif target is None and st.get("activatedConf") == sha256(data) and st.get("activateBlob"):
+        # Nadie tocó el archivo desde la activación: se repone exactamente el de antes (si su copia sigue).
+        try:
+            orig = get_blob(st["activateBlob"], 1 << 20)
+        except HelperError:
+            orig = None
+    if restore_absent:
+        new = None
+    elif orig is not None:
         new = orig
     else:
         prev = target or st.get("previousTheme")
@@ -670,23 +1431,22 @@ def v_deactivate(args) -> dict:
             raise HelperError("no se sabe qué tema había antes: indica uno instalado (deactivate TEMA)", "missing")
         in_file = None if target is None and st.get("previousInFile") is None else prev
         new = set_current(data, in_file)
-    b = backup("deactivate", {}, data)
-    write_atomic(SDDM_CONF, new, 0o644, like)
-    after, _ = effective_theme()
-    if after == THEME_NAME:
-        write_atomic(SDDM_CONF, data, 0o644, like)
-        raise HelperError("tras escribir, Sumi seguía activo; se ha repuesto el archivo", "io")
-    for k in ("activatedConf", "activateBackup", "previousInFile"):
-        st.pop(k, None)
-    save_state(st)
-    record("deactivate", b)
-    return {"changed": True, "activeTheme": after, "backup": b.name}
+    preflight_conf(data, new or b"")
+    before, after = copy.deepcopy(st), copy.deepcopy(st)
+    save_original(data, "deactivate", after, existed)
+    rec = new_snapshot(after, "deactivate", None, conf=put_blob(data), extra={"sddmConfExisted": existed})
+    for k in ("activatedConf", "activateBlob", "activateExisted", "previousInFile"):
+        after.pop(k, None)
+    after["lastChange"] = {"verb": "deactivate", "time": time.time(), "backup": rec, "by": caller()}
 
-
-def record(verb: str, b: Path) -> None:
-    st = load_state()
-    st["lastChange"] = {"verb": verb, "time": time.time(), "backup": b.name, "by": caller()}
-    save_state(st)
+    def check() -> None:
+        now, _ = effective_theme()
+        if now == THEME_NAME:
+            raise HelperError("tras escribir, Sumi seguía activo; se ha repuesto el archivo", "io")
+    warnings = transaction("deactivate", before, after, conf=(data if existed else None, new, like, check),
+                           created=[rec])
+    now, _ = effective_theme()
+    return finish(after, {"changed": True, "activeTheme": now, "backup": rec}, warnings)
 
 
 VERBS = {"status": v_status, "probe": v_probe, "apply": v_apply, "reset": v_reset, "rollback": v_rollback,
@@ -695,6 +1455,7 @@ ROOT_VERBS = {"probe", "apply", "reset", "rollback", "activate", "deactivate"}
 
 
 def main(argv: list[str]) -> int:
+    NOTES.clear()
     args = [a for a in argv if a != "--json"]
     if not args or args[0] not in VERBS or len(args) > (2 if args[0] == "deactivate" else 1):
         print(json.dumps({"ok": False, "api": API, "code": "usage",
@@ -710,18 +1471,28 @@ def main(argv: list[str]) -> int:
             out(v_status(args[1:]))
             return 0
         with locked():
+            recovered = recover_pending()
+            if recovered:
+                NOTES["recovered"] = recovered
+            sweep_temps()
             result = VERBS[verb](args[1:])
         log(verb, "ok" if result.get("changed", True) else "unchanged")
-        out(result)
+        out({**result, **NOTES})
         return 0
     except HelperError as exc:
         log(verb, f"error:{exc.code}")
-        print(json.dumps({"ok": False, "api": API, "code": exc.code, "error": str(exc), **exc.extra},
-                         ensure_ascii=False))
+        emit({"ok": False, "api": API, "code": exc.code, "error": str(exc), **exc.extra, **NOTES})
         return 1
     except (OSError, ConfigError) as exc:
         log(verb, "error:io")
-        print(json.dumps({"ok": False, "api": API, "code": "io", "error": str(exc)}, ensure_ascii=False))
+        emit({"ok": False, "api": API, "code": "io", "error": str(exc), **NOTES})
+        return 1
+    except Exception as exc:  # un fallo no previsto: JSON igualmente, con la traza en la salida de errores
+        log(verb, "error:internal")
+        traceback.print_exc(file=sys.stderr)
+        emit({"ok": False, "api": API, "code": "internal",
+              "error": f"error interno del helper ({type(exc).__name__}); la operación no se completó. "
+                       "Comprueba el estado con `sumi-sddm system status`", **NOTES})
         return 1
 
 

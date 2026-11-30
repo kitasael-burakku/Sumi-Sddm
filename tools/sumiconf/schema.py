@@ -17,6 +17,7 @@ from pathlib import Path
 
 NUM_RE = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
 INT_RE = re.compile(r"^[+-]?\d+$")
+MAX_INT_DIGITS = 15
 COLOR_RE = re.compile(r"^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 # Espacios que recorta String.prototype.trim() de JavaScript (Python recorta además \x1c–\x1f).
@@ -43,6 +44,8 @@ GENERIC_EN = {
     "denied": "Authentication cancelled or denied; nothing changed",
     "probe": "The theme failed its test with these settings; nothing changed",
     "render": "The preview could not be made",
+    "timeout": "sumi-sddm gave up waiting for a program that did not answer in time",
+    "internal": "sumi-sddm failed unexpectedly; nothing was confirmed",
 }
 
 
@@ -230,7 +233,12 @@ def strict(e: dict, raw: str):
     if t == "integer":
         if not INT_RE.match(v):
             raise bad("se esperaba un entero", "Expected a whole number")
-        n = int(v)
+        digits = v.lstrip("+-").lstrip("0") or "0"
+        if len(digits) > MAX_INT_DIGITS:
+            # Antes de int(): Python rechaza (ValueError) los enteros de más de 4300 cifras, y ninguno del esquema
+            # pasa de unas pocas. Fuera de rango, como cualquier otro valor demasiado grande.
+            raise bad(f"fuera de rango ({e['min']}–{e['max']})", f"Use a value between {_g(e['min'])} and {_g(e['max'])}")
+        n = -int(digits) if v.startswith("-") else int(digits)
         if e.get("allowZero") and n == 0:
             return 0
         if not e["min"] <= n <= e["max"]:

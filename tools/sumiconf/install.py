@@ -99,8 +99,12 @@ def install(root: Path) -> dict:
                 p = Path(d) / f
                 os.chmod(p, 0o755 if p.name == "sumi-sddm" else 0o644)
         # La copia debe funcionar ANTES de apuntar el lanzador a ella.
-        probe = subprocess.run([python(), "-I", "-B", str(tmp / "tools" / "sumi-sddm"), "version", "--json"],
-                               capture_output=True, text=True, timeout=60)
+        try:
+            probe = subprocess.run([python(), "-I", "-B", str(tmp / "tools" / "sumi-sddm"), "version", "--json"],
+                                   capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            raise ConfigError("la copia preparada no respondió a tiempo", code="timeout",
+                              en="The prepared copy did not answer in time") from None
         doc = json.loads(probe.stdout or "{}") if probe.returncode == 0 else {}
         if doc.get("api") != state.API or doc.get("kind") != "user":
             raise ConfigError("la copia preparada no responde como se esperaba: "

@@ -31,8 +31,12 @@ def busctl() -> str:
 
 
 def _call(*args: str, timeout: int = 30):
-    p = subprocess.run([busctl(), "--system", "--json=short", *args], capture_output=True, text=True,
-                       timeout=timeout)
+    try:
+        p = subprocess.run([busctl(), "--system", "--json=short", *args], capture_output=True, text=True,
+                           timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ConfigError("AccountsService no respondió a tiempo", en="AccountsService did not answer in time",
+                          code="timeout") from None
     if p.returncode != 0:
         msg = (p.stderr.strip() or p.stdout.strip() or "error de D-Bus").splitlines()[-1]
         if "org.freedesktop.Accounts" in msg and ("not" in msg.lower() or "activat" in msg.lower()):

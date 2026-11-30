@@ -46,7 +46,9 @@ Sólo en el repositorio y sin privilegios. No se ha escrito en `/usr`, `/etc` ni
   - `deactivate` repone el archivo **byte a byte** si nadie lo tocó después. Si lo editaste, sólo devuelve
     `Current` a su valor y conserva tus cambios.
 - **Respaldo y vuelta atrás.** Respaldo antes de cada cambio; se conservan 8. `rollback` deshace el último cambio,
-  y el siguiente deshace el anterior.
+  y el siguiente deshace el anterior. *(Nota del 2026-11-29: hasta 0.6.5 el segundo `rollback` en realidad volvía al
+  estado previo al primero —alternaba—; desde el bloque 1 de estabilidad va en cadena de verdad, con un historial de
+  32 estados: ver `docs/audits/STABILITY-SECURITY-BLOCK1-2026-11-29.md` y `docs/RECUPERACION.md`.)*
 - **Su propio código.** Como root, el helper se niega a correr si él o lo que importa no es de root o es
   escribible por otros, o si no está en `/usr/lib/sumi-sddm`. Las variables de prueba (`SUMI_SDDM_HELPER_ROOT` y
   `SUMI_SDDM_HELPER_PROBE`) son un error si se corre como root.

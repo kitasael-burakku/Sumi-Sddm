@@ -31,7 +31,11 @@ Lo que un programa (Settings de Sumi Shell u otro) puede esperar de `sumi-sddm �
   - `2`: uso incorrecto. Cuando el error lo detecta el analizador de argumentos (orden o argumento que no
     existe, `--expect` mal formado), sale texto en la salida de errores y **no hay JSON**. Un cliente con
     verbos fijos no debería verlo nunca.
-- **`code` es estable; `error` y `message` no.** No conviene analizar su texto.
+- **`code` es estable; `error` y `message` no.** No conviene analizar su texto. Pueden aparecer códigos nuevos
+  (como `timeout` e `internal` desde el bloque 1 de estabilidad): un cliente enseña `message` si no conoce el código.
+- **Siempre JSON.** Con `--json`, toda salida con código 0 o 1 es un único objeto JSON, también ante un fallo no
+  previsto (`code: "internal"`, la traza va a la salida de errores). Sólo los errores de uso de argparse (salida 2)
+  son texto.
 
 | `code` | Significado | Qué hacer |
 |---|---|---|
@@ -43,8 +47,10 @@ Lo que un programa (Settings de Sumi Shell u otro) puede esperar de `sumi-sddm �
 | `render` | la vista previa no se pudo generar | enseñar `message` |
 | `unsupported` | orden de desarrollo en la copia instalada, o `install` fuera del repositorio | — |
 | `usage` | operación desconocida | — |
-| `denied` | `system …`: la autenticación de polkit se canceló o se denegó; no se cambió nada | volver a intentarlo si se quiere |
+| `denied` | `system …`: pkexec no ejecutó el helper; no se cambió nada. Lleva `reason`: `cancelled` (pkexec dice con certeza que se cerró el diálogo), `notAuthorized` (cancelada **o** no concedida: pkexec no lo distingue; con el agente de KDE, pulsar Cancelar llega así), `noAgent` (no hay agente de polkit en la sesión: no se pudo ni pedir la contraseña) | `cancelled` y `notAuthorized`: aviso, sin afirmar que la persona canceló si es `notAuthorized`; `noAgent`: error con `message` |
 | `probe` | `system …`: el tema no superó la prueba con el greeter real como `sddm`; no se cambió nada. Lleva `problems` | enseñar `message` y `problems` |
+| `timeout` | un programa externo no respondió a tiempo (`journalctl`, `fc-list`, AccountsService, o pkexec/el helper tras 600 s). En `system …` lleva `outcome`: `notStarted` (se canceló mientras pkexec esperaba la contraseña: **nada cambió**) o `unknown` (con `helperRunning: true`, el helper sigue trabajando como root; si ya trabajaba como root la CLI espera hasta 15 min más su respuesta real, así que esto es excepcional) | `notStarted`: aviso; `unknown`: **no** decir «nada cambió»; volver a leer `system status` (otra operación dará `busy` mientras siga) |
+| `internal` | fallo no previsto de `sumi-sddm` o del helper. No se oculta: la traza va a la salida de errores. La operación no se confirma | enseñar `message`; en `system …`, volver a leer `system status` |
 
 ## Huella y concurrencia
 
@@ -85,10 +91,23 @@ Lo que un programa (Settings de Sumi Shell u otro) puede esperar de `sumi-sddm �
 | `install --user --json` | `version`, `release`, `launcher`, `previous`, `removed` |
 | `uninstall --user --json` | `removed`, `kept` (la configuración, que no se borra) |
 
-| `system log [--boot N] --json` | `boot`, `greeters: [{pid, time, theme, sumi, ok, ready, problems}]` (sólo los del usuario `sddm`), `sumiOk`, `logins: {succeeded, failed}`, `informationMessages`, `requests` (peticiones del greeter al daemon: Login, Reboot…), `sessions`, `expectCustom`. Sin nombres de usuario. Código de salida 1 si un greeter de Sumi tuvo problemas |
-| `system status --json` | `installed`, `version`, `activeTheme`, `decidedBy` (archivo que lo decide), `active`, `applied` ({archivo: sha256}), `inSync` (lo aplicado coincide con lo guardado), `stamp`, `previousTheme`, `lastChange` |
-| `system apply --json` | `changed`, `probe`, `applied`, `backup` (si cambió), `stamp` (de lo enviado) |
-| `system reset \| rollback \| activate \| deactivate [TEMA] \| probe --json` | `changed`, `backup`, y `activeTheme`/`previousTheme`/`probe`/`restored` según el verbo |
+| `system log [--boot N] --json` | `boot`, `greeters: [{pid, time, theme, sumi, ok, ready, problems}]` (sólo los del usuario `sddm`), `sumiOk`, `logins: {succeeded, failed}`, `informationMessages`, `requests` (peticiones del greeter al daemon: Login, Reboot…), `sessions`, `expectCustom`, `configTime` (cuándo cambió por última vez lo aplicado en el tema; `null` si no se sabe). Cada greeter de Sumi lleva además `config`: `same` (arrancó con la configuración de ahora: se compara `custom`), `changedAfter` (se aplicó otra después de ese arranque: no se compara) o `unknown` (sin hora fiable: no se compara), y `customChecked`. Los avisos QML, los fallos de carga y la falta de `ready` cuentan siempre. Sin nombres de usuario. Código de salida 1 si un greeter de Sumi tuvo problemas |
+| `system status --json` | `installed`, `version`, `activeTheme`, `decidedBy` (archivo que lo decide), `active`, `applied` ({archivo: sha256}), `inSync` (lo aplicado coincide con lo guardado; **`null`** si la configuración del usuario no es válida, y entonces `configError: {code, error, message}`), `stamp`, `previousTheme`, `lastChange` |
+| `system apply --json` | `changed`, `probe`, `applied`, `backup` (si cambió: el id de la instantánea del estado anterior), `snapshot` (id del estado nuevo), `stamp` (de lo enviado) |
+| `system reset \| rollback \| activate \| deactivate [TEMA] \| probe --json` | `changed`, `backup`, y `activeTheme`/`previousTheme`/`probe`/`restored` según el verbo. `rollback` lleva `restored` (id del estado repuesto), `backup` (id del estado del que se viene, que se conserva) y `canRollback` (si queda otro paso atrás) |
+
+Campos que puede llevar cualquier respuesta de `system …` que cambia algo (todos opcionales, desde el bloque 1):
+
+| Campo | Significado |
+|---|---|
+| `warnings` | `[texto en inglés]`: el cambio está hecho y registrado, pero algo secundario falló (p. ej. no se pudo borrar el diario de la transacción; la siguiente operación lo limpia) |
+| `pruned` | ids de instantáneas del historial que se borraron por los límites (32 instantáneas y 512 MiB de bloques únicos); la cadena del estado actual es lo último en podarse y el estado activo nunca. Si lo protegido ya supera el presupuesto, va un aviso en `warnings` |
+| `recovered` | `{action, verb, transaction}`: antes de este verbo se terminó una operación interrumpida. `action`: `completed`, `reverted`, `kept` (no se pudo reponer: se guardó tal cual en el historial) o `quarantined` (diario ilegible, apartado) |
+| `stateQuarantined` | `deactivate TEMA` encontró `state.json` dañado: lo apartó con este nombre y siguió con uno nuevo |
+| con `ok: false` → `reverted` | el cambio llegó a empezar, falló y se repuso lo anterior: **no ha cambiado nada** |
+| con `ok: false` → `incomplete` | el cambio falló y ni siquiera se pudo reponer lo anterior; `transaction` es su id. La siguiente operación del helper lo completa o lo deshace. Volver a leer `system status` |
+| con `ok: false` → `noHistory` | `rollback` sin ningún estado anterior (`code: missing`); no se tocó nada |
+| con `ok: false` → `stateDamaged` / `nospace` | `state.json` ilegible, o no hay espacio: se detectó antes de tocar nada |
 
 Las órdenes `system` que cambian algo pasan por `pkexec /usr/lib/sumi-sddm/sumi-sddm-helper`, que pide la
 contraseña de un administrador cada vez (Fase 5). `system status` no necesita privilegios.

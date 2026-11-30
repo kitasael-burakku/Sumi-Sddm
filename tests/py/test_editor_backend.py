@@ -445,6 +445,24 @@ class EditorBackendTest(unittest.TestCase):
         self.assertEqual(b.notice, "Authentication cancelled · nothing changed")
         self.assertEqual(b.error, "")
 
+    def test_not_authorized_is_a_neutral_notice(self):
+        # Bloque 1.3 (H1): con el agente de KDE, «Cancelar» llega como notAuthorized: aviso, no error, y sin afirmar
+        # que la persona canceló.
+        self.state(None, deny="notauth")
+        b = self.loaded()
+        b.systemApply()
+        self.idle(b)
+        self.assertEqual(b.notice, "Authentication was cancelled or not granted; nothing changed")
+        self.assertEqual(b.error, "")
+
+    def test_no_polkit_agent_is_an_error_not_a_cancel(self):
+        self.state(None, deny="noagent")
+        b = self.loaded()
+        b.systemApply()
+        self.idle(b)
+        self.assertEqual(b.error, "No polkit authentication agent is running")
+        self.assertEqual(b.notice, "")
+
     def test_activate_and_deactivate_need_two_presses(self):
         b = self.loaded()
         b.activateSystem()

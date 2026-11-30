@@ -1,7 +1,10 @@
 """`sumi-sddm system log`: qué pasó en la pantalla de inicio de un arranque, leído del journal (sin root).
 
 Se juzga cada greeter que cargó Sumi con la misma regla que la prueba previa del helper (`probe.judge`: el tema llega
-a `sumi-sddm: ready`, con el `custom` esperado y sin avisos QML) y se resume lo que pidió el greeter al daemon
+a `sumi-sddm: ready`, con el `custom` esperado y sin avisos QML). El `custom` esperado sale de la configuración
+aplicada AHORA: sólo se compara con greeters que arrancaron después de que se aplicara (bloque 1.3, H3); con uno
+anterior, o sin una hora fiable, se informa y no se compara. Los avisos QML, los fallos de carga y la falta de
+`ready` se juzgan siempre y se resume lo que pidió el greeter al daemon
 (Login, Reboot, PowerOff…) y cómo respondió (LoginSucceeded / LoginFailed). No sale ningún nombre de usuario,
 contraseña ni valor de configuración: sólo recuentos, la sesión elegida y los avisos del tema.
 """
@@ -14,6 +17,7 @@ import subprocess
 from collections import Counter
 
 from . import probe
+from .schema import ConfigError
 
 GREETER_ID = "sddm-greeter-qt6"
 DAEMON_ID = "sddm"
@@ -29,9 +33,13 @@ INFO = "Information Message received from daemon"
 
 def read_journal(boot: int) -> list[dict]:
     """Entradas del greeter y del daemon de ese arranque (0 = el actual, -1 = el anterior…)."""
-    p = subprocess.run(["journalctl", "-b", str(boot), "-o", "json", "--no-pager",
-                        f"SYSLOG_IDENTIFIER={GREETER_ID}", "+", f"SYSLOG_IDENTIFIER={DAEMON_ID}"],
-                       capture_output=True, text=True, timeout=60)
+    try:
+        p = subprocess.run(["journalctl", "-b", str(boot), "-o", "json", "--no-pager",
+                            f"SYSLOG_IDENTIFIER={GREETER_ID}", "+", f"SYSLOG_IDENTIFIER={DAEMON_ID}"],
+                           capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise ConfigError("journalctl no respondió a tiempo", en="journalctl did not answer in time",
+                          code="timeout") from None
     out = []
     for line in p.stdout.splitlines():
         try:
@@ -53,10 +61,27 @@ def greeter_uid() -> str:
         return ""
 
 
+def config_time(theme_dir) -> float | None:
+    """Cuándo cambió por última vez lo aplicado en el tema (sin privilegios): el mtime más reciente del directorio
+    del tema, de backgrounds/ y de theme.conf.user. El helper escribe con rename, así que crear, cambiar o quitar la
+    configuración mueve el del directorio. None si no se puede saber."""
+    import os
+    times = []
+    for p in (theme_dir, os.path.join(theme_dir, "backgrounds"), os.path.join(theme_dir, "theme.conf.user")):
+        try:
+            times.append(os.stat(p).st_mtime)
+        except OSError:
+            continue
+    return max(times) if times else None
+
+
 def summarize(entries: list[dict], expect_custom: int | None, theme_name: str = "sumi",
-              uid: str | None = None) -> dict:
+              uid: str | None = None, config_time: float | None = None) -> dict:
     """Sólo cuentan los greeters del usuario `sddm` (los de verdad): las ventanas `--test-mode` corren como el
-    usuario, sobre copias con otra configuración."""
+    usuario, sobre copias con otra configuración.
+
+    `config_time`: cuándo se aplicó la configuración de la que sale `expect_custom` (None = no se sabe). El `custom`
+    sólo se compara con greeters que arrancaron después."""
     uid = greeter_uid() if uid is None else uid
     greeters: dict[str, list[str]] = {}
     times: dict[str, int] = {}
@@ -92,13 +117,23 @@ def summarize(entries: list[dict], expect_custom: int | None, theme_name: str = 
         if not theme.rstrip("/").endswith("/" + theme_name):
             runs.append({"pid": pid, "time": times[pid], "theme": theme, "sumi": False})
             continue
-        ok, problems, ready = probe.judge(lines, theme, expect_custom)
-        runs.append({"pid": pid, "time": times[pid], "theme": theme, "sumi": True, "ok": ok,
-                     "ready": ready.strip(), "problems": problems[:10]})
+        started = times[pid]
+        if expect_custom is None:
+            check, config = None, "none"
+        elif config_time is None or not started:
+            check, config = None, "unknown"          # sin hora fiable: no se compara (ni se da por bueno el custom)
+        elif config_time > started:
+            check, config = None, "changedAfter"     # se aplicó otra configuración después de este arranque
+        else:
+            check, config = expect_custom, "same"
+        ok, problems, ready = probe.judge(lines, theme, check)
+        runs.append({"pid": pid, "time": started, "theme": theme, "sumi": True, "ok": ok,
+                     "ready": ready.strip(), "problems": problems[:10], "customChecked": check is not None,
+                     "config": config})
     sumi = [r for r in runs if r["sumi"]]
     return {"greeters": runs, "sumiOk": bool(sumi) and all(r["ok"] for r in sumi),
             "requests": dict(requests),
             "logins": {"succeeded": auth.get("successful", replies.get("LoginSucceeded", 0)),
                        "failed": auth.get("failed", 0) if auth else replies.get("LoginFailed", 0)},
             "informationMessages": replies.get("InformationMessage", 0), "sessions": sessions,
-            "expectCustom": expect_custom}
+            "expectCustom": expect_custom, "configTime": config_time}
