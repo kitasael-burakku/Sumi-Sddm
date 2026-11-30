@@ -16,8 +16,11 @@ import json
 import os
 import pwd
 import shutil
+import signal
 import stat
 import subprocess
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from .schema import ConfigError
@@ -25,6 +28,23 @@ from .schema import ConfigError
 BUS = "org.freedesktop.Accounts"
 ICONS = Path("/var/lib/AccountsService/icons")
 MAX_ICON_BYTES = 1024 * 1024          # el límite de AccountsService para un usuario sin privilegios
+
+
+@contextmanager
+def staging_directory():
+    """Temporales privados de una invocación de avatar set, incluida la llamada D-Bus."""
+    def interrupted(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    previous = {}
+    try:
+        for sig in (signal.SIGHUP, signal.SIGTERM):
+            previous[sig] = signal.signal(sig, interrupted)
+        with tempfile.TemporaryDirectory(prefix="sumi-sddm-avatar-") as directory:
+            yield Path(directory)
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 def busctl() -> str:

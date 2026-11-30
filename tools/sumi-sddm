@@ -677,17 +677,17 @@ def cmd_try(args) -> int:
 # ── Avatar (AccountsService, sin root) ───────────────────────────────────────────────────────────────────
 def crop_avatar(src_fd: int, out: Path, size: int) -> None:
     """PNG cuadrado SIZE×SIZE (centrado y recortado) con Qt offscreen; la entrada es una copia privada."""
-    out.parent.mkdir(parents=True, exist_ok=True)
     work = out.with_name(".src-" + out.name)
-    with os.fdopen(os.dup(src_fd), "rb") as fin, open(work, "wb") as fout:
-        fin.seek(0)
-        shutil.copyfileobj(fin, fout)
     try:
-        if out.exists():
-            out.unlink()
+        with os.fdopen(os.dup(src_fd), "rb") as fin, os.fdopen(
+            os.open(work, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
+        ) as fout:
+            fin.seek(0)
+            shutil.copyfileobj(fin, fout)
+        out.unlink(missing_ok=True)
         p = subprocess.run([qt_tool("qml"), str(paths.HARNESS / "AvatarCrop.qml"), "--", f"--src={work}",
                             f"--out={out}", f"--size={size}"], env=offscreen_env("software"),
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=60, umask=0o077)
         if p.returncode != 0 or not out.is_file():
             raise ConfigError("no se pudo recortar la imagen: " + (p.stdout + p.stderr).strip()[-300:], code="io",
                               en="The picture could not be cropped: " + (p.stdout + p.stderr).strip()[-300:])
@@ -709,21 +709,22 @@ def cmd_avatar(args) -> int:
             avatar.set_icon(obj, "")
             emit({"iconFile": avatar.icon_file(obj)}, j, "avatar quitado: la pantalla de inicio usará las iniciales")
             return 0
-        fd = image.open_regular(Path(args.file).expanduser())
-        try:
-            info = image.inspect_fd(fd, image.AVATAR_MIN_SIDE)
-            out = paths.cache_dir() / "avatar" / "avatar.png"
-            for size in (512, 384, 256):
-                crop_avatar(fd, out, size)
-                if out.stat().st_size <= avatar.MAX_ICON_BYTES:
-                    break
-            else:
-                raise ConfigError("la imagen recortada sigue siendo demasiado grande para AccountsService",
-                          en="The cropped picture is still too big for AccountsService")
-        finally:
-            os.close(fd)
-        os.chmod(out, 0o644)
-        avatar.set_icon(obj, str(out))
+        with avatar.staging_directory() as directory:
+            fd = image.open_regular(Path(args.file).expanduser())
+            try:
+                info = image.inspect_fd(fd, image.AVATAR_MIN_SIDE)
+                out = directory / "avatar.png"
+                for size in (512, 384, 256):
+                    crop_avatar(fd, out, size)
+                    if out.stat().st_size <= avatar.MAX_ICON_BYTES:
+                        break
+                else:
+                    raise ConfigError("la imagen recortada sigue siendo demasiado grande para AccountsService",
+                                      en="The cropped picture is still too big for AccountsService")
+            finally:
+                os.close(fd)
+            # SetIconFile copia con las credenciales del solicitante antes de responder.
+            avatar.set_icon(obj, str(out))
         st = avatar.status()
         if not st["exists"]:
             raise ConfigError("AccountsService aceptó la orden pero no guardó el avatar", code="io",
