@@ -46,6 +46,19 @@ La VM arrancó CachyOS con SDDM `0.21.0-8`, `qt6-base 6.12.1-1`, `qt6-declarativ
 
 La primera transferencia se corrigió para el shell Fish de la VM. El primer recorrido instalado llegó a PAM, journal y rollback, pero la copia del banco PTY carecía de los módulos del checkout. La restauración pasó. Se completó el recorrido con la copia íntegra del banco y los mismos paquetes. Los logs locales `vm-integrated-first.log`, `vm-integrated.log` y `vm-restored.log` conservan ambas ejecuciones y la comprobación posterior. Se retiraron los directorios temporales de G2 de la VM. Quedaron entradas históricas en el journal y el registro de pacman de la VM.
 
+## Cierre en el anfitrión físico
+
+El 30 de noviembre se instalaron los dos paquetes verificados de G2 en una transacción de `0.6.5-1` a `0.7.0-1`. El anfitrión CachyOS usaba SDDM `0.21.0-8`, Qt `6.12.0`, PySide6 y Shiboken6 `6.12.0-3.1` y una GPU Radeon Navi 33. Se conservaron los paquetes congelados y la selección de SDDM. `pacman -Qkk` registró cero alterados en el tema, el editor, SDDM y polkit. La CLI instalada devolvió API JSON 1 y `inSync: true`. El editor instalado abrió fuera de pantalla y leyó los 41 ajustes. Fish pasó la prueba interactiva aislada. Los archivos de completado de Bash y Zsh se cotejaron con los del paquete.
+
+| Comprobación | Evidencia |
+| --- | --- |
+| Respaldo de recuperación | Se verificaron el SHA-256 del archivo de estado previo y los de ambos paquetes `0.6.5-1` bajo `/var/backups/sumi-sddm/`. Los ajustes de usuario y aplicados, los fondos y los archivos de SDDM coincidieron por SHA-256 con el respaldo. |
+| Migración administrativa | `state.json` está en formato 2. El log registra `migrate imported:8 skipped:0` a las 17:31:19 y `apply unchanged` a las 17:31:27, hora local. El cierre comprobó las ocho instantáneas y los SHA-256 de sus ocho bloques referenciados. Coincidieron los 24 archivos de `backups/` con el respaldo previo, junto con el inventario, los propietarios y los modos. El helper devolvió `pendingTransaction: false`. |
+| Inicio de sesión real | Tras el reinicio manual del mantenedor, el greeter X11 PID `858` cargó el tema instalado y registró `ready` a las 17:34:01 con `custom=7`. SDDM registró un intento de autenticación fallido y luego uno correcto a las 17:34:20. PAM abrió la sesión local Wayland con Hyprland `0.57.2-2.1`, que logind confirmó activa. `system log --json` devolvió salida 0 y `sumiOk: true`. Para ese PID, `config` fue `same`, `customChecked` fue `true`, `problems` quedó vacío y `avatarWarnings` fue `0`. La evaluación se acotó al arranque y PID de esta prueba. |
+| Aviso QML `contentWidth` | Advertencia de la dependencia `qt6-virtualkeyboard 6.12.0-1.1`. Su `Components/PopupList.qml` declara `contentWidth` sobre un `ListView`, que ya la hereda. Se observó tanto en la prueba fuera de pantalla como en el greeter real. Se clasifica como no bloqueante en este anfitrión. El greeter cargó Sumi y completó el inicio de sesión. |
+
+El mantenedor aceptó la validación del greeter en este hardware. El cierre fue documental y reutilizó los paquetes G2 y los resultados de la suite.
+
 ## Suite y diagnósticos
 
 | Comprobación | Resultado |
@@ -65,17 +78,17 @@ El log Python conserva los avisos conocidos de subproceso y descriptores abierto
 
 ## Compatibilidad y riesgos residuales
 
-La evidencia cubre empaquetado y completions en Arch aislado, y actualización, Wayland, Openbox X11 y PAM nominal en CachyOS dentro de la VM. La validación del teclado virtual corresponde a los dos renderizadores del banco QML. La integración con Sumi Shell corresponde a G1. Los resultados forman parte de una revisión interna.
+La evidencia cubre empaquetado y completions en Arch aislado, y actualización, greeter Wayland, Openbox X11 y PAM nominal en CachyOS dentro de la VM. En el anfitrión CachyOS cubre la actualización, la migración administrativa, el greeter X11 y una sesión Hyprland Wayland con el Qt 6.12.0 congelado. La validación funcional del teclado virtual corresponde a los dos renderizadores del banco QML. La integración con Sumi Shell corresponde a G1. Los resultados forman parte de una revisión interna.
 
 | Riesgo o límite | Alcance |
 | --- | --- |
 | Pantallas y Wayland | Siguen pendientes el escalado fraccional, la desconexión física y la comprobación en hardware sin monitor principal explícito. El banco anterior cubre cambio de resolución, varias salidas virtuales y el fallback de una salida. |
 | Tiempos y sesión gráfica | PAM lento real, un diálogo gráfico de polkit prolongado y la medición de memoria del editor en una sesión gráfica larga siguen pendientes. Los estados tardíos de PAM y el timeout se probaron con fixtures. |
-| Distribuciones y anfitrión | Queda pendiente un arranque completo de Arch independiente de CachyOS y la validación del anfitrión. Las dependencias y los resultados de VM delimitan la compatibilidad conocida. |
+| Distribuciones y hardware | Queda pendiente un arranque completo de Arch independiente de CachyOS. La validación física corresponde al anfitrión descrito arriba. |
 | Recuperación y diagnóstico | Un fallo persistente de disco puede impedir completar la recuperación. Los cambios administrativos externos no usan el bloqueo de Sumi. La precedencia ambigua en SDDM, los permisos del journal y el acceso sólo para root al diario pueden limitar el diagnóstico. |
 | Dependencias opcionales y shells | AccountsService conserva su posible bloqueo con FIFO ajenas. Fish y Zsh tienen límites de contexto y expansión propios que se documentaron en G1. |
 | Volver a 0.6.5-1 | Una vuelta completa requiere restaurar la copia previa de configuración, fondos e historial además de los paquetes. El helper anterior conserva su política de poda y desconoce el formato administrativo 2. |
 
 ## Preparación de publicación
 
-El candidato está validado para revisión de publicación. La validación no identificó nuevos bloqueadores de seguridad, autenticación, recuperación o integridad. Quedan preparados el changelog, el texto de GitHub Release y el plan de instalación, actualización y recuperación, incluida la propuesta AUR condicionada a confirmar su mantenimiento. La instalación en el anfitrión y la publicación quedan sujetas a aprobación independiente. [Changelog](../../CHANGELOG.md) · [GitHub Release](../releases/0.7.0/GITHUB-RELEASE.md) · [Plan y recuperación](../releases/0.7.0/INSTALL.md)
+La validación de 0.7.0 está cerrada. No se identificaron nuevos bloqueadores de seguridad, autenticación, recuperación o integridad. El changelog, el texto de GitHub Release y la guía de instalación, actualización y recuperación están preparados. El commit de cierre documental sobre `71cc887` es el destino propuesto del tag `v0.7.0`. Su creación y la publicación quedan pendientes de autorización independiente. La propuesta AUR queda condicionada a confirmar su mantenimiento. [Changelog](../../CHANGELOG.md) · [GitHub Release](../releases/0.7.0/GITHUB-RELEASE.md) · [Instalación y recuperación](../releases/0.7.0/INSTALL.md)

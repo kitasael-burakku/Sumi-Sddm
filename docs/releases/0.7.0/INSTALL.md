@@ -31,7 +31,7 @@ Pacman conserva la selección de tema existente. Puedes probar una vista previa 
 
 ## Plan de instalación controlada en el anfitrión
 
-Plan pendiente de autorización. Ejecuta cada paso desde una terminal y conserva acceso a una TTY con una cuenta que pueda usar `sudo` antes de probar un greeter nuevo.
+Ejecuta cada paso desde una terminal y conserva acceso a una TTY con una cuenta que pueda usar `sudo` antes de probar un greeter nuevo.
 
 ### 1. Inventario y compatibilidad
 
