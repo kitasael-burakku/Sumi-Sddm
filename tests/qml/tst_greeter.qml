@@ -705,9 +705,11 @@ TestCase {
         verify(g.ownsKeyboard);
         make({ primary: false, screenCount: 2, cfg: { "multiMonitor": "primary" } });
         verify(!g.ownsKeyboard, "sin formulario no se queda el teclado");
+        verify(!g.keyboardFollowsPointer, "sin formulario, el puntero no le da el teclado");
         make({ primary: false, screenCount: 2 });
         verify(g.loginUi);
-        verify(!g.ownsKeyboard, "con 'all', la secundaria sólo lo toma si se pulsa en ella");
+        verify(!g.ownsKeyboard, "con 'all', la secundaria sólo lo toma si se pulsa en ella o se lleva el puntero");
+        verify(g.keyboardFollowsPointer);
         make({ primary: false, screenCount: 1 });
         verify(g.ownsKeyboard, "una sola pantalla, aunque SDDM no la marque");
         // Observar las pulsaciones no quita clics: el mosaico y los botones siguen respondiendo.

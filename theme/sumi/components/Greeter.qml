@@ -1137,13 +1137,32 @@ FocusScope {
     }
 
     // Pulsar en una pantalla con formulario le da el teclado (sin quitarle el clic a nadie: PointHandler sólo observa).
+    // Llevar el puntero a ella también (2026-12-07, con dos monitores reales): sin gestor de ventanas en X11, quien
+    // movía el ratón a otra pantalla seguía escribiendo en la anterior. Cuenta el movimiento real del puntero, no su
+    // mera presencia: al arrancar X lo deja en una pantalla cualquiera, y Qt repite eventos de hover sin movimiento
+    // cuando la escena cambia. Así, quien escribe sin tocar el ratón sigue en la principal.
     Item {
         anchors.fill: parent
         z: 1000
         PointHandler {
             onActiveChanged: if (active && root.loginUi) root.activateWindow()
         }
+        HoverHandler {
+            id: pointerFocus
+            objectName: "pointerFocus"
+            enabled: root.loginUi
+            property point last: Qt.point(-1, -1)
+            onPointChanged: {
+                const p = point.position;
+                if (hovered && last.x >= 0 && (p.x !== last.x || p.y !== last.y))
+                    root.activateWindow();
+                last = p;
+            }
+            onHoveredChanged: if (!hovered) last = Qt.point(-1, -1)
+        }
     }
+    /** El teclado sigue al puntero en esta pantalla (sólo si tiene formulario). */
+    readonly property bool keyboardFollowsPointer: pointerFocus.enabled
 
     // ── Teclado virtual ─────────────────────────────────────────────────────────────────
     // Cada vista reserva su propio espacio. El único panel de Qt se mueve al espacio del campo enfocado.
