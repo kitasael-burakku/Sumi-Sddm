@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.1
+
+### Greeter
+
+- With several screens and `multiMonitor=all`, the keyboard follows the mouse: moving the pointer over a screen with the login form gives that screen the keyboard, without a click. A resting pointer does not move it, and with `multiMonitor=primary` the other screens never take it.
+
+### Notes for multi-monitor X11 greeters
+
+- SDDM's X server has no layout of its own, so it may order the screens differently from your desktop, pick another primary screen and run every monitor at its preferred mode (often 60 Hz). An `xrandr` line in `/usr/share/sddm/scripts/Xsetup` sets the order, the primary screen and the refresh rates. Unplugging a cable does not remove a screen from the X11 greeter.
+- With monitors at different refresh rates, Qt 6.12 paces every animation by the primary screen. If animations feel heavy, `GreeterEnvironment=QSG_USE_SIMPLE_ANIMATION_DRIVER=1` in a file under `/etc/sddm.conf.d/` lets each screen animate at its own rate.
+- Validated on a physical CachyOS host with two monitors (200 Hz and 75 Hz). See the [multi-monitor report](docs/audits/MULTIMONITOR-HW-2026-12-07.md).
+
+### Compatibility
+
+- JSON API 1, the settings schema and the administrative history format are unchanged. Upgrade the theme and the editor in one transaction: the editor depends on the exact matching version.
+
 ## 0.7.0
 
 ### Security
