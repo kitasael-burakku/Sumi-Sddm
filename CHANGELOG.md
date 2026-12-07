@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.2
+
+### Greeter
+
+- The greeter decides which screen is primary from Qt's live screen list. SDDM sets that value only when it creates each screen's view, so a primary change with the greeter open could leave the login form on the wrong screen with `multiMonitor=primary`.
+- A screen that keeps losing the keyboard stops reclaiming it after three tries, until things are calm for a few seconds. Two screens can no longer bounce the keyboard between them and split a password.
+- Each screen's view logs its output name, the screen count and whether it is primary, shows the form and owns the keyboard, at start and whenever one of those changes. The line contains no user data.
+
+### Validation
+
+- Tested on a physical CachyOS host with two monitors. Outputs were turned off and on in the greeter's X server, including the primary one, with `multiMonitor=primary` and `multiMonitor=all`. See the [multi-monitor report](docs/audits/MULTIMONITOR-HW-2026-12-07.md).
+
+### Compatibility
+
+- JSON API 1, the settings schema and the administrative history format are unchanged. Upgrade the theme and the editor in one transaction: the editor depends on the exact matching version.
+
 ## 0.7.1
 
 ### Greeter
