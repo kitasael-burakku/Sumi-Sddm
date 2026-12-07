@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import "components"
 
 /*
@@ -24,6 +25,16 @@ Item {
         backend: typeof sddm !== "undefined" ? sddm : null
         keyboardState: typeof keyboard !== "undefined" ? keyboard : null
         cfg: typeof config !== "undefined" ? config : null
-        primary: typeof primaryScreen !== "undefined" ? !!primaryScreen : true
+        // SDDM fija `primaryScreen` al crear la vista y no lo actualiza nunca (GreeterApp.cpp de 0.21). Si la
+        // principal cambia en caliente (una salida que se apaga y vuelve), dos vistas podían creerse principales y
+        // quitarse el teclado una a otra. Qt mantiene la principal la primera de su lista de pantallas.
+        // qmllint disable missing-property
+        primary: {
+            const screens = Qt.application.screens;  // existe en ejecución (QQuickApplication); qmllint no lo conoce
+            if (Screen.name && screens.length > 0)
+                return screens[0].name === Screen.name;
+            return typeof primaryScreen !== "undefined" ? !!primaryScreen : true;
+        }
+        // qmllint enable missing-property
     }
 }

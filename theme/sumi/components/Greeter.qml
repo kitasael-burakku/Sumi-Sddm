@@ -206,6 +206,7 @@ FocusScope {
         // Sólo recuentos: nada de nombres ni datos sensibles en el registro.
         console.info("sumi-sddm: ready users=" + userCount + " sessions=" + sessionCount + " primary=" + primary + " clock=" + (st.clock24h ? "24h" : "12h") + " custom=" + st.customCount());
         ready = true;
+        logScreen();
         claimTimer.restart();
     }
     Component.onCompleted: {
@@ -537,8 +538,28 @@ FocusScope {
         function onActiveChanged() {
             // Con multiMonitor=primary ninguna otra ventana tiene formulario: si pierde el teclado, lo recupera.
             if (root.Window.window && !root.Window.window.active && root.ownsKeyboard && st.multiMonitor === "primary")
-                claimTimer.restart();
+                root.reclaimKeyboard();
         }
+    }
+    // Si otra ventana también se cree dueña del teclado, recuperarlo sin límite lo haría saltar entre las dos a cada
+    // tecla y la contraseña quedaría repartida (2026-12-07, monitor apagado y encendido con `primary`). Tras unos
+    // intentos seguidos se deja de insistir hasta que haya calma; pulsar o mover el ratón sigue funcionando.
+    property int reclaims: 0
+    function reclaimKeyboard() {
+        if (reclaims >= 3) {
+            if (reclaims === 3)
+                console.info("sumi-sddm: keyboard reclaim paused (another view keeps taking it)");
+            reclaims = 4;
+            return;
+        }
+        reclaims++;
+        reclaimCalm.restart();
+        claimTimer.restart();
+    }
+    Timer {
+        id: reclaimCalm
+        interval: 3000
+        onTriggered: root.reclaims = 0
     }
 
     // ── Teclado entre pantallas (fase D.1) ──────────────────────────────────────────────
@@ -552,8 +573,22 @@ FocusScope {
         if (w && !w.active)
             w.requestActivate();
     }
-    onScreenCountChanged: claimTimer.restart()
-    onOwnsKeyboardChanged: claimTimer.restart()
+    onScreenCountChanged: { claimTimer.restart(); screenStateChanged(); }
+    onOwnsKeyboardChanged: { claimTimer.restart(); screenStateChanged(); }
+
+    // Diagnóstico de pantallas: cada vista registra su estado cuando cambia (sólo nombres de salida y recuentos).
+    readonly property string screenName: Screen.name
+    function logScreen() {
+        console.info("sumi-sddm: view screen=" + (screenName || "?") + " screens=" + screenCount + " primary=" + primary
+                     + " form=" + loginUi + " keyboard=" + ownsKeyboard);
+    }
+    function screenStateChanged() {
+        if (ready)
+            Qt.callLater(logScreen);
+    }
+    onScreenNameChanged: screenStateChanged()
+    onPrimaryChanged: screenStateChanged()
+    onLoginUiChanged: screenStateChanged()
     Timer {
         id: claimTimer
         // Después de que SDDM active la suya (también tras conectar una pantalla).

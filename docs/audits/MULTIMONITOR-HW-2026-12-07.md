@@ -99,9 +99,100 @@ Vuelta atrás: `sudo bash build/test-pointer-focus/deshacer.sh`. Restaura `Xsetu
 - Inicio de sesión al primer intento (13:28:44), sin fallos.
 - El autor confirma que todo funciona: el orden de los monitores, el teclado que sigue al ratón y las animaciones.
 
-## Pruebas siguientes
+## Pruebas restantes (con 0.7.1 instalada)
 
-- **Prueba 2 · Sin principal explícito:** correcta (ver arriba).
-- **Desconexión que el greeter sí ve:** desactivar una salida en el X del greeter con `xrandr --off` desde la TTY.
-- **Prueba 3 · `multiMonitor=primary`:** requiere `config set multiMonitor=primary` y `system apply` (pkexec). Se
-  hará tras la prueba 1 y con tu aprobación, y al terminar se volverá a `all`.
+El greeter está en la consola 2 (Ctrl+Alt+F2). La TTY de pruebas es la 3 (Ctrl+Alt+F3). Desde la TTY,
+`build/test-multimon/pantalla.sh` apaga o enciende una salida en el X del greeter, como haría un escritorio. Así
+SDDM quita o crea la vista de verdad. Uso: `bash ~/Projects/Sumi-SDDM/build/test-multimon/pantalla.sh off-dp`
+(pide la contraseña de `sudo`). Al volver al greeter, espera unos segundos antes de observar.
+
+### Ronda A · `multiMonitor=primary`
+
+| Paso | Acción | Qué observar | Resultado |
+| --- | --- | --- | --- |
+| A.1 | Cierra la sesión | DP-3 (izquierda) con formulario. HDMI (derecha) sólo con fondo y reloj. | Correcto: formulario en DP-3 y las letras van a DP-3. |
+| A.2 | Sin clicar, escribe una letra. Mueve el ratón a HDMI, haz clic allí y escribe otra | Ambas letras aparecen en DP-3: la secundaria nunca se queda el teclado. Bórralas. | Correcto. |
+| A.3 | TTY: `pantalla.sh off-dp`. Vuelve con Ctrl+Alt+F2 | HDMI es la única pantalla: debe mostrar el formulario. Escribe una letra sin clicar. | HDMI queda como única pantalla. `pantalla.sh` 13:51:30: `off-dp` ok. |
+| A.4 | TTY: `pantalla.sh on-dp`. Vuelve | DP-3 recupera el formulario, HDMI vuelve a sólo fondo y reloj. Escribe una letra sin clicar: debe ir a DP-3. | **Fallo.** `on-dp` ok (13:52:12) y SDDM creó una vista nueva para `DisplayPort-2` con `primary=true`. Pero DP-3 y HDMI mostraron el formulario y lo escrito se repartía entre las dos. |
+| A.5 | Inicia sesión | Entra a la primera. | Inició con el mismo reparto de teclas. El inicio de sesión fue correcto (13:53:45). |
+
+Primer intento de A.3 desde la TTY: `xrandr` falló al configurar el CRTC. X sólo cambia pantallas con su consola
+activa, así que el script ahora cambia él solo a la consola del greeter (`chvt`) antes de ejecutarlo.
+
+#### Análisis de A.4
+
+- SDDM 0.21 fija `primaryScreen` una sola vez, al crear cada vista, y no lo actualiza después
+  ([GreeterApp.cpp](https://github.com/sddm/sddm/blob/v0.21.0/src/greeter/GreeterApp.cpp#L193)). Con un cambio de
+  principal en caliente, el valor de cada vista puede quedar desfasado.
+- Con dos vistas que se creen dueñas del teclado en `primary`, cada una lo recupera al perderlo
+  (`onActiveChanged` de D.1). El teclado salta de una a otra y lo escrito queda repartido.
+- **El registro no permite saber cuál de los dos valores falló.** Puede ser el `primary` desfasado o el recuento de
+  pantallas de la vista HDMI. La vista no registraba su estado después de `ready`.
+
+#### Cambios en el tema tras A.4
+
+- `Main.qml` decide la principal en vivo. Qt mantiene la principal la primera de `Qt.application.screens`, que se
+  actualiza al añadir o quitar pantallas y al cambiar la principal
+  ([QQuickApplication](https://github.com/qt/qtdeclarative/blob/v6.12.1/src/quick/util/qquickapplication.cpp#L232-L234)).
+  El valor de SDDM queda como respaldo cuando la vista aún no conoce su pantalla. Prueba:
+  `tests/py/test_greeter_live_primary.py`, que da a las dos vistas el mismo `primaryScreen` y falla con el código
+  anterior.
+- El teclado ya no se recupera sin límite. Tras tres intentos seguidos, la vista deja de insistir hasta que pasen
+  3 s de calma y registra `keyboard reclaim paused`. Prueba: `tst_greeter`.
+- Cada vista registra `sumi-sddm: view screen=… screens=… primary=… form=… keyboard=…` al arrancar y cuando cambia
+  alguno de esos valores. Sólo incluye nombres de salida y recuentos.
+- El smoke real con dos pantallas offscreen pasa en los dos renderizadores. La suite completa también.
+
+#### Repetición de A con el paquete de prueba `0.7.1-1.1` (14:18–14:27)
+
+| Momento | Registro de las vistas | Observación del autor |
+| --- | --- | --- |
+| Arranque | DP: `primary=true form=true keyboard=true`. HDMI: `primary=false form=false keyboard=false` | A.1 correcto |
+| `off-dp` (14:19:36) | HDMI: `screens=1 primary=true form=true keyboard=true` | HDMI única pantalla, con formulario |
+| `on-dp` (14:25:55) | HDMI: `screens=2 primary=false form=false keyboard=false`. Vista nueva de DP: `primary=true form=true keyboard=true` | Las dos pantallas muestran el formulario y lo escrito aparece en ambas |
+
+**Conclusión: el fallo de A.4 era del script de prueba, no del tema.** Tras `off-dp`, X dejó HDMI en (0,0). `on-dp`
+encendió DP también en (0,0) sin devolver HDMI a (1920,0). `pantalla.log` lo muestra: `DisplayPort-2 …+0+0` y
+`HDMI-A-0 …+0+0`. Los dos monitores mostraban la misma zona, en espejo, y por eso lo escrito «aparecía en ambos».
+El registro confirma que sólo la vista de DP tenía formulario y teclado. La foto del autor (14:26) muestra la misma
+imagen en los dos monitores. Lo mismo explica el primer intento de A.4, con el código anterior.
+
+**Tercera repetición con el script corregido (14:32–14:34): ronda A verificada por el autor.** `off-dp` dejó HDMI
+sola con formulario y teclado. `on-dp` devolvió DP a (0,0) y HDMI a (1920,0), con la vista nueva de DP como única con
+formulario y teclado (`HDMI … primary=false form=false keyboard=false`). Inicio de sesión correcto a las 14:34:45,
+tras un intento fallido a las 14:34:41.
+
+Ahora `on-dp` y `on-hdmi` restauran la distribución completa, y el log guarda las pantallas antes y después de cada
+orden.
+
+Los cambios en el tema no corrigen lo que se vio en A.4. Siguen siendo útiles:
+
+- El diagnóstico de vistas permitió llegar a esta conclusión.
+- La principal en vivo cubre un cambio de principal sin pantallas nuevas ni quitadas, por ejemplo `xrandr --primary`
+  con el greeter abierto. Ahí el valor fijo de SDDM dejaría el formulario en la pantalla equivocada con `primary`.
+- El límite de recuperaciones evita el salto del teclado si dos vistas llegaran a creerse dueñas.
+
+### Ronda B · `multiMonitor=all`
+
+| Paso | Acción | Qué observar | Resultado |
+| --- | --- | --- | --- |
+| B.1 | Cierra la sesión | Formulario en las dos pantallas. | Correcto. Arranque 14:36:41: DP `form=true keyboard=true`, HDMI `form=true keyboard=false`. |
+| B.2 | Mueve el ratón a HDMI y escribe una letra | Aparece en HDMI (el teclado sigue al ratón). | Correcto: la letra aparece en HDMI sin clicar. |
+| B.3 | TTY: `pantalla.sh off-hdmi` (la pantalla que tenía el teclado). Vuelve | Sólo DP-3, con formulario, sin pantalla negra. Escribe una letra sin clicar: debe aparecer en DP-3. | Correcto. `off-hdmi` (14:38:37): la vista de HDMI desaparece y DP queda con `screens=1 form=true keyboard=true`. Las letras van a DP-3. |
+| B.4 | TTY: `pantalla.sh on-hdmi`. Vuelve | HDMI vuelve con su formulario bien colocado. Mueve el ratón entre pantallas y escribe en cada una. | Correcto. `on-hdmi` (14:39:10): SDDM crea una vista nueva para HDMI en (1920,0), `form=true keyboard=false`. Las dos pantallas tienen su propio formulario, independiente del otro (foto 14:40: DP con Login Edge compacta, HDMI con la contraseña). |
+| B.5 | Inicia sesión | Entra a la primera. | Inicio de sesión correcto a la primera (14:40:36). |
+
+Si el greeter se cierra o queda en negro: espera 15 s. Si no vuelve, `pantalla.sh on-dp` y `pantalla.sh on-hdmi` desde
+la TTY. Como último recurso, `sudo systemctl restart sddm` (sin sesiones abiertas no se pierde nada).
+
+## Conclusión
+
+- **Rondas A y B verificadas en hardware.** Con `primary` y con `all`, el greeter sobrevive a la desaparición y
+  la vuelta de una salida, incluida la principal. SDDM destruye y crea las vistas y el formulario y el teclado
+  quedan en la pantalla correcta. `system log` no registra problemas en los tres greeters del arranque.
+- Desconectar el cable no quita la pantalla en X11, porque el servidor conserva la salida configurada. La vista
+  sigue viva aunque no se vea. El teclado sigue al ratón, así que basta con moverlo a la pantalla visible.
+- El fallo aparente de A.4 era el espejo que provocaba el script de prueba (ver arriba).
+- Quedan fuera de este equipo el escalado fraccional en un greeter Wayland, PAM lento real, el diálogo de polkit
+  prolongado y la memoria del editor en una sesión larga.
+

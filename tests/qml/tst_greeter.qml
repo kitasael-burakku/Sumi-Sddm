@@ -718,6 +718,18 @@ TestCase {
         compare(g.notchMode, "sessions");
     }
 
+    // 2026-12-07: dos vistas que se creían principales se quitaban el teclado a cada tecla. Tras tres intentos
+    // seguidos se deja de insistir, y tras unos segundos de calma se vuelve a reclamar.
+    function test_keyboard_reclaim_does_not_ping_pong() {
+        make({ primary: true, screenCount: 2, cfg: { "multiMonitor": "primary" } });
+        for (let i = 0; i < 6; ++i)
+            g.reclaimKeyboard();
+        compare(g.reclaims, 4, "pausado tras tres intentos");
+        tryCompare(g, "reclaims", 0, 4500);
+        g.reclaimKeyboard();
+        compare(g.reclaims, 1);
+    }
+
     function test_late_success_after_the_timeout_is_honoured() {
         make({ cfg: { "authTimeout": "5" } });
         typeText("pw");

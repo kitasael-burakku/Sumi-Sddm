@@ -600,7 +600,9 @@ def render_one(qml: str, theme: Path | None, scenario: str, size: str, out: Path
     except subprocess.TimeoutExpired:
         return False, ["qml did not finish in 90 s"]
     log = (p.stdout + p.stderr).strip().splitlines()
-    noise = [l for l in log if not l.startswith(("qml: sumi-sddm: ready", "qml: render: saved"))]
+    # `view` es el diagnóstico de pantallas de cada vista (Greeter.qml), como `ready`.
+    noise = [l for l in log
+             if not l.startswith(("qml: sumi-sddm: ready", "qml: sumi-sddm: view ", "qml: render: saved"))]
     return p.returncode == 0 and out.exists() and not noise, noise
 
 
