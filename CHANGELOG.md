@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.8.0
+
+### Greeter
+
+- Slow waves run around Login Edge. They swell as you type, speed up while SDDM checks the password and turn to the error color when it fails. `animations=false` and the software renderer keep them still. Six new settings control them: `waves`, `waveSize`, `waveSpeed`, `waveOpacity`, `waveColor` and `waveReact`.
+- Fields and buttons are plates with a thin outline instead of pills. The chosen session is a solid plate, and the clock's colon and weekday use the accent color.
+- A resting mouse pointer no longer counts as activity. Qt repeats its events whenever the scene changes, which could keep a half-typed password from being cleared by `notchIdleCollapse`.
+- System accounts that SDDM lists as people, such as Nix's `nixbld1` to `nixbld32`, are not offered.
+- With more than seven accounts SDDM gives everyone the generic avatar. The greeter now looks for the AccountsService one instead.
+- With more than one keyboard layout, Login Edge shows them. On X11 it marks the active one; on Wayland it shows the keys that switch them, if the greeter may read the X11 keyboard file.
+
+### Wayland greeters and Ryoku
+
+- Sumi works with Ryoku's Weston kiosk greeter. See the README for what each one controls.
+- Every view has the login form on Wayland. Weston can stack the windows of all screens on one output, and with `multiMonitor=primary` the visible one could be a view without a form.
+- The greeter asks for 8 bits per color channel on Wayland. Under Weston, Qt could pick a 16-bit format that showed bands in the background.
+- The greeter draws its own pointer on Wayland, where Weston may not show one.
+
+### Validation
+
+- Used to log in through Ryoku's greeter on a physical host with two monitors, including a build with the waves. The wave settings were tested with the real greeter in test windows and with automated tests.
+
+### Compatibility
+
+- JSON API 1 and the administrative history format are unchanged. There are six new settings, all in the Login Edge group; existing ones keep their names, ranges and defaults.
+- Versions before 0.8.0 reject the new settings. Before going back, run `sumi-sddm config unset waves waveSize waveSpeed waveOpacity waveColor waveReact` and `sumi-sddm system apply`.
+- Upgrade the theme and the editor in one transaction: the editor depends on the exact matching version.
+
 ## 0.7.2
 
 ### Greeter
