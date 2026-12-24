@@ -1,7 +1,7 @@
 import QtQuick
 
 /*
- * Botón de texto en píldora. `kind`: "normal" | "primary" | "danger".
+ * Botón de texto en placa. `kind`: "normal" | "primary" | "danger".
  * Opcionalmente con icono a la izquierda y/o chevron a la derecha (selector).
  */
 Item {
@@ -31,14 +31,18 @@ Item {
     readonly property color baseFill: kind === "primary" ? style.accent
                                      : kind === "danger" ? Qt.rgba(style.error.r, style.error.g, style.error.b, 0.22)
                                      : style.field
-    readonly property color labelColor: kind === "primary" ? "#0b0b0d" : kind === "danger" ? style.error : style.text
+    readonly property color hoverFill: kind === "normal" ? style.fieldHover
+                                       : Qt.lighter(baseFill, kind === "primary" ? 1.08 : 1.3)
+    readonly property color labelColor: kind === "primary" ? style.inkOnFill : kind === "danger" ? style.error : style.text
 
     Rectangle {
         anchors.fill: parent
-        radius: height / 2
-        color: mouse.pressed ? Qt.darker(root.baseFill, 1.15)
-             : mouse.containsMouse || root.activeFocus ? Qt.lighter(root.baseFill, root.kind === "primary" ? 1.08 : 1.3)
+        radius: root.style.plateRadius
+        color: mouse.pressed ? Qt.darker(root.hoverFill, 1.15)
+             : mouse.containsMouse || root.activeFocus ? root.hoverFill
              : root.baseFill
+        border.width: root.kind === "normal" ? Math.max(1, root.style.px(1)) : 0
+        border.color: root.style.line
         Behavior on color {
             ColorAnimation {
                 duration: root.style.dur(120)
@@ -49,7 +53,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         anchors.margins: -root.style.px(3)
-        radius: height / 2
+        radius: root.style.plateRadius + root.style.px(3)
         color: "transparent"
         border.width: Math.max(1, root.style.px(2))
         border.color: root.style.focusRing

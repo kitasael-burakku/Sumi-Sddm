@@ -22,7 +22,8 @@ QtObject {
         typography: [["Font and scale", []]],
         notch: [
             ["Geometry", ["notchCompactWidth", "notchCompactHeight", "notchExpandedWidth", "notchRadius", "notchShoulder"]],
-            ["Expansion", ["notchStartExpanded", "notchIdleCollapse"]]
+            ["Expansion", ["notchStartExpanded", "notchIdleCollapse"]],
+            ["Waves", ["waves", "waveSize", "waveSpeed", "waveOpacity", "waveColor", "waveReact"]]
         ],
         clock: [
             ["Display", ["showClock", "clockFormat", "clockSeconds", "dateFormat", "clockScale", "clockWeight"]],

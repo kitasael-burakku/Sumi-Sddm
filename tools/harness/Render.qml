@@ -6,7 +6,7 @@ import QtQuick.Window
  * lanza con QT_QPA_PLATFORM=offscreen). Uso:
  *
  *   qml6 tools/harness/Render.qml -- --scenario=failed --size=1920x1080 --out=/ruta.png \
- *        [--users=3] [--config='{"clockFormat":"12h"}'] [--theme=/dir/del/tema] [--me="Nombre visible"]
+ *        [--users=3] [--layouts=latam,us] [--config='{"clockFormat":"12h"}'] [--theme=/dir/del/tema] [--me="Nombre visible"]
  *
  * `--theme` permite previsualizar una copia preparada (con su theme.conf.user y su wallpaper); por defecto,
  * el tema del repositorio. `--config` son claves crudas, tal como las entregaría QSettings.
@@ -60,6 +60,7 @@ Window {
     }
     MockKeyboard {
         id: kb
+        layouts: (win.opts.layouts || "").split(",").filter(c => c !== "").map(c => ({ shortName: c }))
     }
     MockUsers {
         id: mockUsers

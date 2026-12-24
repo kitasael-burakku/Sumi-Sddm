@@ -2,6 +2,7 @@
 
 Un tema de inicio de sesión para **SDDM** (Qt 6), minimalista y oscuro. Todo gira en torno a **Login Edge**, un panel
 en el borde superior de la pantalla: está recogido mientras no lo usas y se despliega en cuanto empiezas a escribir.
+Lo rodean unas ondas lentas que se avivan al escribir y se tiñen si la contraseña no es correcta.
 
 ![Pantalla de inicio de Sumi SDDM con Login Edge desplegado](docs/screenshots/expanded.png)
 
@@ -15,10 +16,11 @@ en el borde superior de la pantalla: está recogido mientras no lo usas y se des
   contraseña. Intro inicia sesión.
 - **Todo a mano, sin ventanas.** Sesión (Hyprland, Plasma…), reiniciar y apagar viven dentro de Login Edge.
   Apagar y reiniciar piden confirmación, y *Cancelar* tiene el foco por defecto.
-- **Varios usuarios**, con avatar o iniciales, y un selector en la parte inferior. El avatar es el de AccountsService
+- **Varios usuarios**, con avatar o iniciales, y un selector en la parte inferior. Las cuentas de sistema que SDDM
+  lista como personas (las `nixbld` de Nix) no salen. El avatar es el de AccountsService
   (`sumi-sddm avatar set` o Sumi Settings); `~/.face.icon` no se usa.
-- **Muy configurable** (41 opciones): fondo o wallpaper con desenfoque, colores, tipografía, escala, tamaño de
-  Login Edge, formato del reloj, animaciones, varios monitores… Lista completa en [docs/CONFIG.md](docs/CONFIG.md).
+- **Muy configurable** (47 opciones): fondo o wallpaper con desenfoque, colores, tipografía, escala, tamaño de
+  Login Edge, sus ondas, formato del reloj, animaciones, varios monitores… Lista completa en [docs/CONFIG.md](docs/CONFIG.md).
 - **Una configuración rota nunca te deja fuera.** Al configurar se valida todo de forma estricta. En la pantalla
   de inicio, un valor que no se entiende vuelve a su valor por defecto.
 - **Se usa entera con el teclado** y es accesible: cada control tiene rol y nombre para lectores de pantalla.
@@ -178,6 +180,21 @@ Sumi SDDM funciona solo, pero si usas **Sumi Shell** (el escritorio Quickshell d
 *Settings → Desktop tools → Login screen* puedes cambiar el wallpaper, los colores y el resto de opciones con
 vista previa, y aplicarlas sin abrir una terminal. Por debajo usa `sumi-sddm` con su salida `--json`, cuyo
 contrato está en [docs/CLI-JSON.md](docs/CLI-JSON.md). El código está en [integration/sumi-shell/](integration/sumi-shell/).
+
+## Con Ryoku
+
+Sumi SDDM convive con [Ryoku](https://ryoku.dev). Ryoku usa SDDM con su propio tema (`ryoku`) y su propio compositor
+(weston en modo kiosko), configurados en `/etc/sddm.conf.d/`. `sumi-sddm system activate` escribe sólo `Current=sumi`
+en `/etc/sddm.conf`, que SDDM lee el último: cambia el tema y conserva todo lo demás de Ryoku, y una actualización de
+Ryoku no lo deshace. `sumi-sddm system deactivate` devuelve su pantalla de inicio.
+
+- La pantalla de **bloqueo** de la sesión sigue siendo la de Ryoku. Mientras Sumi esté activo, el diseño elegido en
+  *Ryoku Settings → Lock screen* no cambia la pantalla de **inicio**.
+- Con varios monitores, si Ryoku fija uno como principal, weston enseña el inicio de sesión sólo en ése. Por eso
+  `multiMonitor` no tiene efecto ahí.
+- Con más de una distribución de teclado, Login Edge desplegado las enseña junto con la combinación que las cambia. En Wayland
+  SDDM no sabe cuál está activa.
+- El teclado en pantalla no está disponible (es un greeter Wayland).
 
 ## Otras distribuciones
 

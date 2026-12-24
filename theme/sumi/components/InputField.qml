@@ -1,7 +1,7 @@
 import QtQuick
 
 /*
- * Campo de texto en píldora: icono a la izquierda, texto, y elementos opcionales a la derecha
+ * Campo de texto en placa: icono a la izquierda, texto, y elementos opcionales a la derecha
  * (hijos por defecto: indicador de mayúsculas, botón de enviar…).
  *
  * Con `secret: true` es un campo de contraseña: eco con puntos, sin selección con el ratón, sin
@@ -30,16 +30,16 @@ FocusScope {
     }
 
     implicitWidth: style.px(300)
-    implicitHeight: style.px(42)
+    implicitHeight: style.px(46)
     activeFocusOnTab: false
 
     Rectangle {
         id: bg
         anchors.fill: parent
-        radius: height / 2
+        radius: root.style.plateRadius
         color: hover.hovered && !field.activeFocus ? root.style.fieldHover : root.style.field
-        border.width: field.activeFocus ? Math.max(1, root.style.px(1.5)) : 0
-        border.color: root.style.focusRing
+        border.width: Math.max(1, root.style.px(field.activeFocus ? 1.5 : 1))
+        border.color: field.activeFocus ? root.style.focusRing : hover.hovered ? root.style.lineStrong : root.style.line
         Behavior on color {
             ColorAnimation {
                 duration: root.style.dur(120)
@@ -77,7 +77,7 @@ FocusScope {
         readOnly: root.readOnly
         color: root.style.text
         selectionColor: root.style.accent
-        selectedTextColor: "black"
+        selectedTextColor: root.style.inkOnFill
         font.family: root.style.fontFamily
         font.pixelSize: root.style.fs(15)
         font.letterSpacing: root.secret && text.length > 0 ? root.style.px(1.5) : 0
@@ -120,7 +120,7 @@ FocusScope {
     Row {
         id: trail
         anchors.right: parent.right
-        anchors.rightMargin: root.style.px(6)
+        anchors.rightMargin: root.style.px(7)
         anchors.verticalCenter: parent.verticalCenter
         spacing: root.style.px(6)
     }

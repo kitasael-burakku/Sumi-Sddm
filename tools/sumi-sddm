@@ -1234,7 +1234,8 @@ def cmd_smoke(args) -> int:
                     "Fallback to embedded theme", "Unable to", "Cannot open")
         problems = [l for l in lines
                     if (target.as_uri() in l or any(k in l for k in keywords))
-                    and not l.startswith(("Loading file://", "Loading theme configuration"))]
+                    and not l.startswith(("Loading file://", "Loading theme configuration"))
+                    and not probe.avatar_image_failure(l, target.as_uri())]   # como la prueba previa del helper
         ready = [l for l in lines if "sumi-sddm: ready" in l]
         ok = bool(ready) and not problems
         if ok and args.screens > 1:

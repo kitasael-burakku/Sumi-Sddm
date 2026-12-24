@@ -15,7 +15,11 @@ FocusScope {
 
     required property Style style
     property var model: null
+    /** Índices del modelo que se enseñan (sin cuentas de sistema). */
+    property var listed: []
     property int count: 0
+    /** El modelo puede traer el icono genérico para todos (ver Avatar.qml). */
+    readonly property bool genericUnreliable: count > 7
     property int currentIndex: 0
     property bool manualEntry: false
     property bool showOther: false
@@ -39,9 +43,7 @@ FocusScope {
         if (root.locked)
             return;
         // Orden: 0 … count-1, y −1 («Other») al final.
-        const order = [];
-        for (let i = 0; i < root.count; i++)
-            order.push(i);
+        const order = root.listed.slice();
         if (root.showOther)
             order.push(-1);
         if (order.length === 0)
@@ -113,6 +115,7 @@ FocusScope {
                     visible: !tile.other
                     source: tile.iconPath
                     userName: tile.userName
+                    genericUnreliable: root.genericUnreliable
                     label: tile.label
                     scale: tile.current ? 1 : 0.88
                     Behavior on scale {
@@ -191,9 +194,11 @@ FocusScope {
                     required property int index
                     required property var model
                     objectName: "userTile" + index
+                    readonly property bool shown: root.listed.indexOf(index) >= 0
+                    visible: shown
                     label: (model.realName ?? "") !== "" ? model.realName : (model.name ?? "")
-                    iconPath: model.icon ?? ""
-                    userName: model.name ?? ""
+                    iconPath: shown ? model.icon ?? "" : ""
+                    userName: shown ? model.name ?? "" : ""
                     current: !root.manualEntry && root.currentIndex === index
                     onPicked: root.selected(index, false)
                 }

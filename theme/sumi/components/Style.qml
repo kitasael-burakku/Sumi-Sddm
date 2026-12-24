@@ -73,6 +73,11 @@ QtObject {
     readonly property color field: value("fieldColor")
     readonly property color fieldHover: Qt.lighter(field, 1.35)
     readonly property color focusRing: Qt.rgba(accent.r, accent.g, accent.b, 0.9)
+    /** Contorno de placas y campos. */
+    readonly property color line: Qt.rgba(text.r, text.g, text.b, 0.12)
+    readonly property color lineStrong: Qt.rgba(text.r, text.g, text.b, 0.3)
+    /** Tinta sobre una placa rellena de `accent` o `text`: la de Login Edge, siempre opaca. */
+    readonly property color inkOnFill: Qt.rgba(notch.r, notch.g, notch.b, 1)
 
     // ── Tipografía ──────────────────────────────────────────────────────────────────────
     readonly property string fontFamily: {
@@ -86,9 +91,18 @@ QtObject {
     readonly property int notchExpandedWidth: value("notchExpandedWidth")
     readonly property int notchRadius: value("notchRadius")
     readonly property int notchShoulder: value("notchShoulder")
+    /** Radio de las placas, campos y botones: acompaña al de Login Edge. */
+    readonly property real plateRadius: px(Math.max(3, Math.min(12, notchRadius * 0.45)))
     readonly property bool notchStartExpanded: value("notchStartExpanded")
     /** 0 = nunca; si no, 5–600 s. */
     readonly property int notchIdleCollapse: value("notchIdleCollapse")
+    readonly property bool waves: value("waves")
+    readonly property real waveSize: value("waveSize")
+    /** 0 = quietas. */
+    readonly property real waveSpeed: value("waveSpeed")
+    readonly property real waveOpacity: value("waveOpacity")
+    readonly property color waveColor: value("waveColor")
+    readonly property bool waveReact: value("waveReact")
 
     // ── Reloj ───────────────────────────────────────────────────────────────────────────
     readonly property string clockPosition: value("clockPosition")

@@ -50,7 +50,7 @@ function cases(w, sddm, settings, ui) {
 
     step("cargar", () => {
         if (!sddm.ready) return false;
-        test(sddm.order.length === 41 && sddm.groups.length === 9, "esquema: 41 claves en 9 grupos");
+        test(sddm.order.length === 47 && sddm.groups.length === 9, "esquema: 47 claves en 9 grupos");
         test(sddm.customCount === 0 && sddm.stamp.length === 32, "configuración vacía con huella");
         test(p.infoValue({ id: "sddmStatus" }).indexOf("Version ") === 0, "estado con versión");
         test(!sddm.previewing && sddm.previewUrl === "", "Settings no genera vista previa");

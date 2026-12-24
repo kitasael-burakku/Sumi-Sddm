@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Effects
 
 /*
- * Contenedor de la notch: la silueta pegada al borde superior, una sombra discreta y el cuerpo
+ * Contenedor de la notch: la silueta pegada al borde superior, sus ondas, una sombra discreta y el cuerpo
  * (recortado) donde el Greeter coloca sus páginas. El tamaño del cuerpo se anima.
  *
  * La sombra sale de una COPIA oculta de la silueta: si MultiEffect no se puede dibujar (GPU rara,
@@ -17,6 +17,7 @@ Item {
     property real bodyHeight: style.px(style.notchCompactHeight)
     default property alias content: body.data
     readonly property alias body: body
+    readonly property alias waves: waves
 
     readonly property real shoulder: style.px(style.notchShoulder)
 
@@ -57,6 +58,15 @@ Item {
         shadowOpacity: 0.55
         shadowBlur: 0.9
         shadowVerticalOffset: root.style.px(6)
+    }
+
+    EdgeWaves {
+        id: waves
+        objectName: "edgeWaves"
+        anchors.fill: parent
+        style: root.style
+        radius: root.style.px(root.style.notchRadius)
+        shoulder: root.shoulder
     }
 
     NotchShape {

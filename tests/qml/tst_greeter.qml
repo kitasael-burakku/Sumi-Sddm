@@ -83,6 +83,8 @@ TestCase {
             primary: opts.primary !== undefined ? opts.primary : true,
             cfg: Object.assign({ "animations": "false" }, opts.cfg || {})
         };
+        if (opts.wayland !== undefined)
+            props.wayland = opts.wayland;
         if (opts.screenCount !== undefined)
             props.screenCount = opts.screenCount;
         if (opts.keyboard !== undefined)
@@ -543,6 +545,15 @@ TestCase {
         compare(pw().text, "");
     }
 
+    function test_idle_collapse_with_a_resting_pointer_and_moving_waves() {
+        make({ cfg: { "notchIdleCollapse": "5", "animations": "true" } });
+        mouseMove(g, 300, 400);
+        mouseMove(g, 310, 410);
+        typeText("half");
+        tryCompare(g, "notchMode", "compact", 7000);
+        compare(pw().text, "");
+    }
+
     function test_secondary_screen_primary_mode() {
         make({ primary: false, screenCount: 2, cfg: { "multiMonitor": "primary" } });
         verify(!find(g, "notch").visible);
@@ -793,6 +804,7 @@ TestCase {
         const report = [];
         for (const cfg of cfgs) {
             make({ cfg: cfg, users: 8 });
+            kb.layouts = [{ shortName: "latam" }, { shortName: "us" }];
             for (const sz of sizes) {
                 g.width = sz[0];
                 g.height = sz[1];
@@ -804,8 +816,12 @@ TestCase {
                     for (let p = find(g, "notch"); p; p = p.parent)   // disposición asentada en cualquier renderizador
                         tryVerify(() => !isPolishScheduled(p), 2000);
                     wait(20);
-                    const bad = ["notch", "clock", "userStrip", "loginPage", "sessionsPage", "confirmPage"]
+                    const bad = ["notch", "clock", "userStrip", "loginPage", "sessionsPage", "confirmPage",
+                                 "sessionButton", "poweroffButton", "layoutLabel"]
                         .map(n => overflow(n)).filter(s => s !== "");
+                    if (find(g, "sessionButton").visible && find(g, "layoutLabel").visible
+                        && overlaps(rectOf(find(g, "sessionButton")), rectOf(find(g, "layoutLabel"))))
+                        bad.push("la sesión pisa las distribuciones");
                     if (bad.length)
                         report.push(JSON.stringify(cfg) + " " + sz.join("x") + " " + mode + ": " + bad.join("; "));
                 }
@@ -813,6 +829,175 @@ TestCase {
             }
         }
         compare(report.join("\n"), "", "elementos fuera de la pantalla");
+    }
+
+    // ── Ondas de Login Edge ─────────────────────────────────────────────────────────────
+    function test_waves_move_and_answer() {
+        make({ cfg: { "animations": "true" } });
+        const w = find(g, "edgeWaves");
+        if (g.style.softwareRenderer) {
+            verify(!w.moving, "el renderizador software las deja quietas");
+            return;
+        }
+        verify(w.moving);
+        const p0 = w.phase, shape = w.wave(6, 5, 0);
+        tryVerify(() => w.phase > p0 + 0.1);
+        verify(w.wave(6, 5, 0) !== shape);
+        g.expand();
+        tryCompare(w, "energy", 0, 5000);
+        typeText("a");
+        verify(w.energy > 0.3, "escribir las aviva");
+        keyClick(Qt.Key_Return);
+        verify(w.hurry, "corren mientras SDDM responde");
+        be.loginFailed();
+        verify(!w.hurry);
+        tryVerify(() => Qt.colorEqual(w.tint, g.style.error), 2000, "un fallo las tiñe");
+    }
+
+    function test_wave_settings() {
+        make({ cfg: { "waves": "false", "animations": "true" } });
+        let w = find(g, "edgeWaves");
+        verify(!w.visible && !w.moving, "apagadas no gastan nada");
+        make({ cfg: { "waveSpeed": "0", "animations": "true" } });
+        w = find(g, "edgeWaves");
+        verify(w.visible && !w.moving);
+        make({ cfg: { "waveReact": "false", "animations": "true", "waveColor": "#40c0a0" } });
+        w = find(g, "edgeWaves");
+        typeText("a");
+        compare(w.energy, 0);
+        keyClick(Qt.Key_Return);
+        verify(!w.hurry);
+        be.loginFailed();
+        wait(400);
+        compare(w.tint.toString(), "#40c0a0", "ni el error las cambia");
+        // Fuera de rango o ilegible: acotado o al valor por defecto, como el resto.
+        make({ cfg: { "waveSize": "9", "waveOpacity": "0", "waveSpeed": "-3", "waveColor": "azul" } });
+        compare([g.style.waveSize, g.style.waveOpacity, g.style.waveSpeed], [2, 0.25, 0]);
+        compare(g.style.waveColor.toString(), "#a9bdff");
+    }
+
+    function test_wave_size_scales_the_outline() {
+        const bottom = size => {
+            make({ cfg: { "waveSize": size } });
+            const w = find(g, "edgeWaves");
+            return w.wave(10, 0, 0).split(" ").map(p => Number(p.split(",")[1])).reduce((a, b) => Math.max(a, b)) - w.height;
+        };
+        const one = bottom("1");
+        verify(one > 0);
+        fuzzyCompare(bottom("2"), 2 * one, 0.1);
+    }
+
+    function test_waves_stay_still_without_animations() {
+        make();
+        const w = find(g, "edgeWaves");
+        typeText("abc");
+        wait(150);
+        compare(w.phase, 0);
+        compare(w.energy, 0);
+    }
+
+    // El contorno queda siempre por fuera de la silueta y muere en el borde de la pantalla, a cualquier tamaño.
+    function test_waves_stay_attached_to_the_screen_edge() {
+        make();
+        for (const cfg of [{}, { "notchRadius": "48", "notchShoulder": "0" }, { "notchRadius": "4", "notchShoulder": "24", "uiScale": "2" }]) {
+            make({ cfg: cfg });
+            const v = find(g, "edgeWaves");
+            for (const mode of ["compact", "expanded"]) {
+                if (mode === "expanded")
+                    g.expand();
+                settle();
+                const a = v.at(-v.half, 0), b = v.at(v.half, 0), c = v.at(0, 5);
+                fuzzyCompare(a.x, 0, 0.1);
+                fuzzyCompare(a.y, 0, 0.1);
+                fuzzyCompare(b.x, v.width, 0.1);
+                fuzzyCompare(b.y, 0, 0.1);
+                fuzzyCompare(c.y, v.height + 5, 0.1);
+                verify(v.wave(11, 8, 0).indexOf("NaN") < 0);
+            }
+        }
+    }
+
+    // ── Cuentas de sistema (los 32 nixbld de Nix tienen UID de persona) ─────────────────
+    function test_system_accounts_are_not_offered() {
+        make({ lastUser: "nadie" , users: 2, expectUser: 0 });
+        for (let i = 1; i <= 32; i++)
+            us.append({ name: "nixbld" + i, realName: "Nix build user " + i, homeDir: "/var/empty", icon: "", needsPassword: true });
+        compare(g.userCount, 34);
+        compare(g.listedCount, 2);
+        verify(find(g, "userTile1").visible);
+        verify(!find(g, "userTile2").visible);
+        const strip = find(g, "userStrip");
+        strip.forceActiveFocus();
+        keyClick(Qt.Key_Left);
+        compare(g.userIndex, 1, "de la primera a la última persona, sin pasar por ellas");
+        g.selectUser(5, false);
+        compare(g.userIndex, 1, "no se pueden elegir");
+        // Una persona cuyo nombre empieza igual sigue en la lista.
+        us.append({ name: "nixbldona", realName: "", homeDir: "/home/nixbldona", icon: "", needsPassword: true });
+        compare(g.listedCount, 3);
+    }
+
+    function test_only_system_accounts_means_manual_entry() {
+        make({ users: 0 });
+        us.append({ name: "nixbld1", realName: "", homeDir: "/var/empty", icon: "", needsPassword: true });
+        compare(g.userCount, 1);
+        verify(g.manualEntry);
+        verify(!find(g, "userStrip").visible);
+    }
+
+    // ── Greeter en Wayland (weston kiosk, como el de Ryoku) ─────────────────────────────
+    function test_wayland_every_view_has_the_form() {
+        // Con un monitor fijado, weston apila las dos vistas en él: la que se ve puede no ser la «principal».
+        make({ wayland: true, primary: false, screenCount: 2, cfg: { "multiMonitor": "primary" } });
+        verify(g.loginUi);
+        verify(find(g, "notch").visible);
+        typeText("pw");
+        keyClick(Qt.Key_Return);
+        compare(be.loginCount, 1);
+    }
+
+    function test_drawn_pointer_only_on_wayland() {
+        make({ wayland: false });
+        mouseMove(g, 200, 300);
+        verify(!find(g, "drawnPointer").visible);
+        make({ wayland: true });
+        g.expand();
+        mouseMove(g, 210, 310);
+        mouseMove(g, 220, 320);
+        const p = find(g, "drawnPointer");
+        tryVerify(() => p.visible);
+        compare(Math.round(p.x), 220);
+        compare(Math.round(p.y), 320);
+        clickItem(find(g, "poweroffButton"));
+        compare(g.notchMode, "confirm", "no se interpone en los clics");
+    }
+
+    function test_keyboard_layouts() {
+        make({ wayland: false });
+        verify(!find(g, "layoutLabel").visible, "con una sola no se enseña nada");
+        kb.layouts = [{ shortName: "latam" }, { shortName: "us<b>" }];
+        kb.currentLayout = 1;
+        g.expand();
+        verify(find(g, "layoutLabel").visible);
+        compare(g.layouts.codes, ["LATAM", "USB"], "limpias de marcado");
+        compare(g.layouts.current, 1);
+        verify(!find(g, "layoutHint").visible, "SDDM no dice con qué tecla se cambian");
+        make({ wayland: true });
+        const l = g.layouts;
+        l.parse('Section "InputClass"\n  Option "XkbLayout" "latam,us"\n  Option "XkbVariant" ","\n'
+                + '  Option "XkbOptions" "compose:menu,grp:win_space_toggle"\nEndSection\n');
+        compare(l.codes, ["LATAM", "US"]);
+        compare(l.current, -1, "en Wayland no se sabe cuál está activa");
+        compare(l.chord, "Super+Space");
+        g.expand();
+        verify(find(g, "layoutHint").visible);
+        l.parse('Option "XkbLayout" "de"');
+        verify(!l.several);
+        verify(!find(g, "layoutLabel").visible && !find(g, "layoutHint").visible);
+        l.parse('Option "XkbLayout" "es,us"');
+        compare(l.chord, "Alt+Shift", "la que añade ryoku-greeter si no hay ninguna");
+        l.parse("");
+        compare(l.codes, []);
     }
 
     // ── Fase D.1: teclado virtual (doble del InputPanel; el real, en tests/qml-vk) ──────────

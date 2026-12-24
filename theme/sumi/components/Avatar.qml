@@ -22,6 +22,11 @@ Item {
     property string userName: ""
     /** Nombre visible, para las iniciales y el color de reserva. */
     property string label: ""
+    /**
+     * SDDM da a todos el icono genérico cuando hay más de 7 usuarios (DisableAvatarsThreshold), y cuentan también los
+     * de sistema, como los 32 de Nix. Entonces se prueba el icono de AccountsService en vez de darlo por bueno.
+     */
+    property bool genericUnreliable: false
     /** Directorios de root de los que se cargan imágenes (las pruebas añaden el de sus fixtures). */
     property var trustedDirs: ["/var/lib/AccountsService/icons/", "/usr/share/"]
 
@@ -41,7 +46,7 @@ Item {
     /** Ruta local de la imagen que se cargará ("" = iniciales). */
     readonly property string imagePath: {
         const p = source.startsWith("file://") ? source.slice(7) : source;
-        if (p !== "" && trusted(p))
+        if (p !== "" && trusted(p) && !(genericUnreliable && isGeneric(p)))
             return p;
         if (/^[a-z_][a-z0-9_.-]{0,31}$/.test(userName))
             return trustedDirs[0] + userName;     // el icono de AccountsService, de root
@@ -52,7 +57,10 @@ Item {
     implicitWidth: size
     implicitHeight: size
 
-    readonly property bool genericFace: imagePath === "" || /\/faces\/\.face\.icon$/.test(imagePath)
+    function isGeneric(path) {
+        return /\/faces\/\.face\.icon$/.test(path);
+    }
+    readonly property bool genericFace: imagePath === "" || isGeneric(imagePath)
     readonly property bool showingImage: !genericFace && img.status === Image.Ready
 
     readonly property string initials: {

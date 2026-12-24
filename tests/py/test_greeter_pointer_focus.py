@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qt_support import QGuiApplication, app, flush_deletes, spin, wait  # noqa: E402
 
 try:
-    from PySide6.QtCore import QObject, QPoint, QUrl
+    from PySide6.QtCore import QObject, QPoint, QPointF, Qt, QUrl
     from PySide6.QtQuick import QQuickView
     from PySide6.QtTest import QTest
 except ImportError:          # pragma: no cover - depende del sistema
@@ -35,13 +35,14 @@ class PointerFocus(unittest.TestCase):
             view.deleteLater()
         flush_deletes()
 
-    def make(self, mode: str):
+    def make(self, mode: str, **props):
         for primary in (True, False):
             view = QQuickView()
             view.setInitialProperties({
                 "primary": primary,
                 "screenCount": 2,
                 "cfg": {"animations": "false", "multiMonitor": mode},
+                **props,
             })
             view.setResizeMode(QQuickView.ResizeMode.SizeRootObjectToView)
             view.setSource(QUrl.fromLocalFile(str(GREETER)))
@@ -49,8 +50,10 @@ class PointerFocus(unittest.TestCase):
             view.resize(960, 600)
             view.show()
             self.views.append(view)
-        # El reclamo inicial de la principal tarda 250 ms.
-        self.assertTrue(wait(lambda: self.views[0].isActive(), 3))
+        if props.get("wayland"):    # ahí no se reclama: decide el compositor
+            spin(0.4)
+        else:                       # el reclamo inicial de la principal tarda 250 ms
+            self.assertTrue(wait(lambda: self.views[0].isActive(), 3))
         return self.views
 
     def enter(self, view):
@@ -94,6 +97,35 @@ class PointerFocus(unittest.TestCase):
         spin(0.4)
         self.assertTrue(primary.isActive(), "con multiMonitor=primary la secundaria sólo muestra fondo y reloj")
         self.assertFalse(secondary.isActive())
+
+    def test_wayland_hides_the_system_cursor_under_the_drawn_one(self):
+        # Botones y campos piden su propio cursor: si alguno ganara, se verían dos punteros.
+        view = self.make("all", wayland=True)[0]
+        greeter = view.rootObject()
+        greeter.expand()
+        spin(0.2)
+        for name in ("passwordField", "submitButton", "clock"):
+            item = greeter.findChild(QObject, name)
+            p = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+            QTest.mouseMove(view, p + QPoint(1, 0))
+            QTest.mouseMove(view, p)
+            spin(0.05)
+            self.assertEqual(view.cursor().shape(), Qt.CursorShape.BlankCursor, name)
+
+    def test_wayland_asks_for_full_colour_depth(self):
+        # Sin alfa, Qt escogía RGB565 con weston y el fondo salía a bandas.
+        self.assertEqual(self.make("all", wayland=True)[0].requestedFormat().alphaBufferSize(), 8)
+
+    def test_x11_keeps_the_system_cursor(self):
+        view = self.make("all", wayland=False)[0]
+        view.rootObject().expand()
+        spin(0.2)
+        item = view.rootObject().findChild(QObject, "submitButton")
+        p = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+        QTest.mouseMove(view, p + QPoint(1, 0))
+        QTest.mouseMove(view, p)
+        spin(0.05)
+        self.assertEqual(view.cursor().shape(), Qt.CursorShape.PointingHandCursor)
 
 
 if __name__ == "__main__":

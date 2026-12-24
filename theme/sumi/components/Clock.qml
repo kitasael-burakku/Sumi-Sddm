@@ -30,6 +30,15 @@ Column {
     }
     readonly property string meridiem: style.clock24h ? "" : Qt.formatTime(now, "AP")
     readonly property string dateText: now.toLocaleDateString(Qt.locale(), style.dateFormat)
+    readonly property string weekday: now.toLocaleDateString(Qt.locale(), "dddd")
+
+    function escaped(text) {
+        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+    /** Texto escapado, para StyledText, en el color de acento. */
+    function accented(text) {
+        return "<font color=\"" + style.accent + "\">" + escaped(text) + "</font>";
+    }
 
     Item {
         width: root.width
@@ -41,7 +50,8 @@ Column {
             x: root.align === Text.AlignLeft ? 0
                : root.align === Text.AlignRight ? parent.width - parent.implicitWidth
                : (parent.width - parent.implicitWidth) / 2
-            text: root.timeText
+            textFormat: Text.StyledText
+            text: root.timeText.split(":").join(root.accented(":"))
             color: root.style.text
             font.family: root.style.fontFamily
             font.pixelSize: root.style.px(104) * root.style.clockScale
@@ -69,12 +79,15 @@ Column {
     Text {
         width: root.width
         horizontalAlignment: root.align
-        text: root.dateText
+        textFormat: Text.StyledText
+        text: root.dateText.startsWith(root.weekday)
+              ? root.accented(root.weekday) + root.escaped(root.dateText.slice(root.weekday.length))
+              : root.escaped(root.dateText)
         color: root.style.textDim
         font.family: root.style.fontFamily
         font.pixelSize: root.style.px(21) * root.style.clockScale
         font.weight: Font.Medium
         Accessible.role: Accessible.StaticText
-        Accessible.name: text
+        Accessible.name: root.dateText
     }
 }

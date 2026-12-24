@@ -29,7 +29,7 @@ Reglas de formato: los textos, colores y rutas se escriben entre comillas; sin c
 
 | Clave | Tipo | Valores | Defecto | Descripción |
 |---|---|---|---|---|
-| `accentColor` | color | #RRGGBB | #AARRGGBB | `"#a9bdff"` | Acento: anillos de foco, botón de enviar. |
+| `accentColor` | color | #RRGGBB | #AARRGGBB | `"#a9bdff"` | Acento: anillos de foco, botón de enviar, día y dos puntos del reloj. |
 | `textColor` | color | #RRGGBB | #AARRGGBB | `"#f3f3f5"` | Texto principal (los secundarios son este color con transparencia). |
 | `errorColor` | color | #RRGGBB | #AARRGGBB | `"#ff8f87"` | Mensajes de error y botón de confirmación de energía. |
 | `notchColor` | color | #RRGGBB | #AARRGGBB | `"#000000"` | Relleno de Login Edge. |
@@ -54,6 +54,12 @@ Reglas de formato: los textos, colores y rutas se escriben entre comillas; sin c
 | `notchShoulder` | integer | 0–24 | `12` | Curva de unión con el borde superior (0 = sin curva). |
 | `notchStartExpanded` | bool | true | false | `false` | true = Login Edge empieza desplegado; false = recogido (escribir lo despliega igualmente). |
 | `notchIdleCollapse` | integer | 0 o 5–600 | `60` | Segundos sin actividad para recogerse y borrar la contraseña escrita: 0 (nunca) o 5–600. |
+| `waves` | bool | true | false | `true` | Ondas alrededor de Login Edge. |
+| `waveSize` | number | 0.25–2.0 | `1` | Altura y separación de las ondas, 0.25–2. |
+| `waveSpeed` | number | 0–3.0 | `1` | Velocidad de las ondas, 0–3 (0 = quietas). Se multiplica por animationSpeed; con animations=false o el renderizador software no se mueven. |
+| `waveOpacity` | number | 0.25–2.5 | `1` | Intensidad de las ondas, 0.25–2.5 (más = se ven más). |
+| `waveColor` | color | #RRGGBB | #AARRGGBB | `"#a9bdff"` | Color de las ondas (no sigue a accentColor). |
+| `waveReact` | bool | true | false | `true` | Las ondas se avivan al escribir, corren mientras se comprueba la contraseña y toman errorColor si falla. |
 
 ## Reloj
 
@@ -98,5 +104,5 @@ Reglas de formato: los textos, colores y rutas se escriben entre comillas; sin c
 
 | Clave | Tipo | Valores | Defecto | Descripción |
 |---|---|---|---|---|
-| `multiMonitor` | enum | all | primary | `all` | all (inicio de sesión en todas las pantallas) | primary (las demás sólo fondo y reloj). |
+| `multiMonitor` | enum | all | primary | `all` | all (inicio de sesión en todas las pantallas) | primary (las demás sólo fondo y reloj). En un greeter Wayland vale siempre all. |
 | `authTimeout` | integer | 5–120 | `30` | Segundos de espera a la respuesta del inicio de sesión antes de reactivar el formulario. |

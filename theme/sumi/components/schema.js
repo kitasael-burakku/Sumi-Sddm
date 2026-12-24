@@ -136,6 +136,42 @@ var KEYS = {
   "max": 600,
   "allowZero": true
  },
+ "waves": {
+  "key": "waves",
+  "type": "bool",
+  "default": true
+ },
+ "waveSize": {
+  "key": "waveSize",
+  "type": "number",
+  "default": 1.0,
+  "min": 0.25,
+  "max": 2.0
+ },
+ "waveSpeed": {
+  "key": "waveSpeed",
+  "type": "number",
+  "default": 1.0,
+  "min": 0,
+  "max": 3.0
+ },
+ "waveOpacity": {
+  "key": "waveOpacity",
+  "type": "number",
+  "default": 1.0,
+  "min": 0.25,
+  "max": 2.5
+ },
+ "waveColor": {
+  "key": "waveColor",
+  "type": "color",
+  "default": "#a9bdff"
+ },
+ "waveReact": {
+  "key": "waveReact",
+  "type": "bool",
+  "default": true
+ },
  "clockPosition": {
   "key": "clockPosition",
   "type": "enum",

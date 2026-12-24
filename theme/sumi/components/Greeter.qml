@@ -12,7 +12,7 @@ import QtQuick.Window
  *   backend      login(user, password, sessionIndex), powerOff(), reboot(), suspend(),
  *                canPowerOff/canReboot/canSuspend, señales loginSucceeded/loginFailed/
  *                informationMessage(message)
- *   keyboardState capsLock
+ *   keyboardState capsLock, layouts, currentLayout
  *   cfg          mapa de configuración (claves de theme.conf)
  *
  * Seguridad: la contraseña sólo vive en el TextInput y en la llamada a `backend.login`. No se
@@ -32,6 +32,20 @@ FocusScope {
     // qmllint disable missing-property
     property int screenCount: Qt.application.screens.length  // existe en ejecución (QQuickApplication); qmllint no lo conoce
     // qmllint enable missing-property
+
+    /**
+     * Greeter en Wayland: cada ventana la coloca el compositor, no SDDM. El weston kiosk de Ryoku, con un monitor
+     * fijado (`app-ids`), pone las de TODAS las pantallas en ése, una encima de otra, y sólo se ve una: no se puede
+     * saber cuál. Por eso ahí todas llevan formulario y ninguna reclama el teclado, que weston da a la visible.
+     */
+    property bool wayland: Qt.platform.pluginName.startsWith("wayland")
+    // SDDM no pide profundidad de color y, con weston, Qt elegía RGB565: el fondo salía a bandas (Radeon, Qt 6.12). Un
+    // color de ventana con alfa hace que Qt pida 8 bits por canal. Sólo vale antes de mostrarla, y SDDM carga el tema
+    // antes. No se transparenta nada: el fondo del tema es opaco.
+    Window.onWindowChanged: {
+        if (wayland && Window.window)
+            Window.window.color = "transparent";
+    }
 
     // ── Estado (público: lo leen las pruebas) ───────────────────────────────────────────
     property int userIndex: -1
@@ -92,15 +106,15 @@ FocusScope {
     /** Borde superior del teclado (la altura de la pantalla si no se ve): el resto de la disposición queda encima. */
     readonly property real keyboardTop: keyboardShown ? height - keyboardDock.height : height
     /** Borde inferior de Login Edge con la página de inicio de sesión (su tamaño final, no el animado). */
-    readonly property real formBottom: loginPage.implicitHeight + st.px(36)
+    readonly property real formBottom: loginPage.implicitHeight + st.px(34)
     /** Borde superior de la tira de usuarios (su posición final). */
     readonly property real stripTop: keyboardTop - st.px(st.userStripMargin) - strip.implicitHeight
 
     readonly property alias style: st
     readonly property alias background: bg
     // Con `multiMonitor: primary`, sólo la principal; pero si SDDM no marca ninguna (o la marca tarde) y sólo hay una
-    // pantalla, el formulario no puede desaparecer de todas.
-    readonly property bool loginUi: primary || st.multiMonitor === "all" || screenCount <= 1
+    // pantalla, el formulario no puede desaparecer de todas. En Wayland va en todas (ver `wayland`).
+    readonly property bool loginUi: primary || st.multiMonitor === "all" || screenCount <= 1 || wayland
 
     Style {
         id: st
@@ -122,6 +136,12 @@ FocusScope {
         readonly property string name: model.name ?? ""
         readonly property string realName: model.realName ?? ""
         readonly property string icon: model.icon ?? ""
+        /**
+         * Cuenta de sistema con UID de persona, que SDDM lista igual: los nixbld1…32 de Nix y las que tienen por carpeta
+         * un directorio vacío a propósito. Nadie inicia sesión con ellas.
+         */
+        readonly property bool system: /^nixbld[0-9]+$/.test(name)
+                                       || ["/var/empty", "/nonexistent", "/dev/null"].indexOf(model.homeDir ?? "") >= 0
         readonly property bool needsPassword: model.needsPassword ?? true
     }
     component SessionEntry: QtObject {
@@ -146,14 +166,26 @@ FocusScope {
         }
     }
 
+    /** Usuarios del modelo de SDDM; los índices (`userIndex`) son de este modelo. */
     readonly property int userCount: userList.count
+    /** Índices de los que se enseñan: sin cuentas de sistema. */
+    readonly property var listedUsers: {
+        const out = [];
+        for (let i = 0; i < userCount; i++) {
+            const u = userList.entry(i);
+            if (u && !u.system)
+                out.push(i);
+        }
+        return out;
+    }
+    readonly property int listedCount: listedUsers.length
     readonly property int sessionCount: sessionList.count
     readonly property UserEntry currentUser: !manualEntry && userIndex >= 0 && userIndex < userCount ? userList.entry(userIndex) : null
     readonly property string currentLogin: manualEntry ? usernameField.text.trim() : (currentUser ? currentUser.name : "")
     readonly property string displayName: manualEntry ? "" : currentUser ? (currentUser.realName !== "" ? currentUser.realName : currentUser.name) : ""
     readonly property bool needsPassword: manualEntry || !currentUser || currentUser.needsPassword
     /** Sin usuarios listados la entrada manual es obligatoria, diga lo que diga `manualUser`. */
-    readonly property bool manualAllowed: userCount === 0 || st.manualUser === "always"
+    readonly property bool manualAllowed: listedCount === 0 || st.manualUser === "always"
     readonly property string sessionName: {
         const s = sessionIndex >= 0 && sessionIndex < sessionCount ? sessionList.entry(sessionIndex) : null;
         return s ? s.name : "";
@@ -175,21 +207,15 @@ FocusScope {
 
     // ── Inicialización ──────────────────────────────────────────────────────────────────
     function pickInitialUser() {
-        if (userCount === 0) {
+        if (listedCount === 0) {
             userIndex = -1;
             manualEntry = true;
             return;
         }
-        let idx = -1;
         const last = users && users.lastUser !== undefined ? String(users.lastUser) : "";
-        for (let i = 0; last !== "" && i < userCount; i++) {
-            const u = userList.entry(i);
-            if (u && u.name === last)
-                idx = i;
-        }
-        if (idx < 0 && users && users.lastIndex !== undefined && users.lastIndex >= 0 && users.lastIndex < userCount)
-            idx = users.lastIndex;
-        userIndex = idx < 0 ? 0 : idx;
+        const byName = last === "" ? undefined : listedUsers.find(i => userList.entry(i).name === last);
+        const byIndex = users && listedUsers.indexOf(users.lastIndex) >= 0 ? users.lastIndex : listedUsers[0];
+        userIndex = byName !== undefined ? byName : byIndex;
         manualEntry = false;
     }
     function pickInitialSession() {
@@ -204,7 +230,7 @@ FocusScope {
         else
             root.forceActiveFocus();
         // Sólo recuentos: nada de nombres ni datos sensibles en el registro.
-        console.info("sumi-sddm: ready users=" + userCount + " sessions=" + sessionCount + " primary=" + primary + " clock=" + (st.clock24h ? "24h" : "12h") + " custom=" + st.customCount());
+        console.info("sumi-sddm: ready users=" + listedCount + " sessions=" + sessionCount + " primary=" + primary + " clock=" + (st.clock24h ? "24h" : "12h") + " custom=" + st.customCount());
         ready = true;
         logScreen();
         claimTimer.restart();
@@ -216,12 +242,9 @@ FocusScope {
         Qt.callLater(init);
     }
 
-    Connections {
-        target: userList
-        function onCountChanged() {
-            if (root.userCount === 0 || (!root.manualEntry && (root.userIndex < 0 || root.userIndex >= root.userCount)))
-                root.pickInitialUser();
-        }
+    onListedUsersChanged: {
+        if (listedCount === 0 || (!manualEntry && listedUsers.indexOf(userIndex) < 0))
+            pickInitialUser();
     }
     Connections {
         target: sessionList
@@ -287,13 +310,13 @@ FocusScope {
         if (busy || attemptPending)
             return;
         if (index === -1) {
-            if (!manualAllowed && userCount > 0 && st.manualUser === "never")
+            if (!manualAllowed && listedCount > 0 && st.manualUser === "never")
                 return;
             manualEntry = true;
             userIndex = -1;
             usernameField.wipe();
         } else {
-            if (index < 0 || index >= userCount)
+            if (listedUsers.indexOf(index) < 0)
                 return;
             manualEntry = false;
             userIndex = index;
@@ -570,7 +593,7 @@ FocusScope {
     readonly property bool ownsKeyboard: loginUi && (primary || screenCount <= 1)
     function activateWindow() {
         const w = root.Window.window;
-        if (w && !w.active)
+        if (w && !w.active && !wayland)
             w.requestActivate();
     }
     onScreenCountChanged: { claimTimer.restart(); screenStateChanged(); }
@@ -628,7 +651,15 @@ FocusScope {
         }
     }
     HoverHandler {
-        onPointChanged: root.poke()
+        // Sólo el movimiento real cuenta como actividad: Qt repite eventos del puntero quieto cada vez que cambia la
+        // escena (el reloj, las ondas), y una contraseña a medias no se borraría nunca.
+        property point last: Qt.point(-1, -1)
+        onPointChanged: {
+            const p = point.position;
+            if (p.x !== last.x || p.y !== last.y)
+                root.poke();
+            last = Qt.point(p.x, p.y);
+        }
     }
 
     // ── Reloj ───────────────────────────────────────────────────────────────────────────
@@ -639,6 +670,8 @@ FocusScope {
         readonly property real margin: st.px(56)
         readonly property bool atLeft: st.clockPosition.endsWith("left")
         readonly property bool atRight: st.clockPosition.endsWith("right")
+        // Hueco bajo Login Edge: el de siempre, o lo que suben sus ondas más altas.
+        readonly property real clearance: st.waves ? Math.max(40, 8 + 26 * st.waveSize) : 40
         width: Math.min(root.width - 2 * margin, st.px(900) * st.clockScale)
         align: atLeft ? Text.AlignLeft : atRight ? Text.AlignRight : Text.AlignHCenter
         x: (atLeft ? margin : atRight ? root.width - width - margin : (root.width - width) / 2) + st.px(st.clockOffsetX)
@@ -648,7 +681,7 @@ FocusScope {
                                       : (strip.visible ? root.stripTop : root.keyboardTop) - st.px(16)
         y: Math.min(floor - implicitHeight,
                     (st.clockPosition === "center"
-                     ? Math.max(root.height * 0.2, (notch.visible ? notch.height : 0) + st.px(40))
+                     ? Math.max(root.height * 0.2, (notch.visible ? notch.height : 0) + st.px(clearance))
                      : st.clockPosition.startsWith("top") ? margin : root.height - implicitHeight - margin)
                     + st.px(st.clockOffsetY))
         // Si así queda encima de Login Edge (pantallas bajas), se oculta mientras el teclado está abierto.
@@ -670,17 +703,18 @@ FocusScope {
         style: st
         // Con el teclado virtual abierto va encima de él; si no cabe bajo Login Edge, se oculta hasta cerrarlo.
         visible: root.loginUi && st.userStrip !== "never"
-                 && (root.userCount > 1 || (root.userCount === 1 && (st.userStrip === "always" || showOther)))
+                 && (root.listedCount > 1 || (root.listedCount === 1 && (st.userStrip === "always" || showOther)))
                  && (!root.keyboardShown || root.stripTop >= root.formBottom + st.px(8))
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: st.px(st.userStripMargin) + (root.height - root.keyboardTop)
         width: root.width - st.px(64)
         model: root.users
+        listed: root.listedUsers
         count: root.userCount
         currentIndex: root.userIndex
         manualEntry: root.manualEntry
-        showOther: root.userCount > 0 && root.manualAllowed
+        showOther: root.listedCount > 0 && root.manualAllowed
         locked: root.busy || root.attemptPending
         onSelected: (index, fromKeyboard) => root.selectUser(index, fromKeyboard)
         onActivated: root.expand()
@@ -692,6 +726,13 @@ FocusScope {
         }
     }
 
+    KeyboardLayouts {
+        id: kbLayouts
+        keyboard: root.keyboardState
+        wayland: root.wayland
+    }
+    readonly property alias layouts: kbLayouts
+
     // ── Notch ───────────────────────────────────────────────────────────────────────────
     Notch {
         id: notch
@@ -701,7 +742,7 @@ FocusScope {
         anchors.horizontalCenter: parent.horizontalCenter
         y: 0
 
-        readonly property real pad: st.px(20)
+        readonly property real pad: st.px(18)
         // Nunca más ancho que la pantalla (con sus hombros y un margen): con uiScale y anchuras altas en una pantalla
         // estrecha o vertical, los bordes del campo y los botones de energía quedarían fuera (fase D, L8/D4).
         readonly property real maxBodyWidth: Math.max(st.px(120), root.width - 2 * shoulder - 2 * st.px(8))
@@ -710,9 +751,14 @@ FocusScope {
                                          : root.notchMode === "confirm" ? confirmPage
                                          : root.notchMode === "expanded" ? loginPage : null
 
+        // Las ondas acompañan: se avivan al escribir o cambiar de página, corren mientras SDDM responde y un fallo las tiñe.
+        waves.tint: st.waveReact && root.messageKind === "error" ? st.error : st.waveColor
+        waves.hurry: st.waveReact && root.authState === "authenticating"
+        onActivePageChanged: waves.agitate()
+
         bodyWidth: Math.min(maxBodyWidth, root.notchMode === "compact" ? st.px(st.notchCompactWidth)
                                                                       : st.px(st.notchExpandedWidth))
-        bodyHeight: activePage ? activePage.implicitHeight + st.px(16) + st.px(20) : st.px(st.notchCompactHeight)
+        bodyHeight: activePage ? activePage.implicitHeight + st.px(16) + st.px(18) : st.px(st.notchCompactHeight)
 
         MouseArea {
             anchors.fill: parent
@@ -784,15 +830,33 @@ FocusScope {
                 width: parent.width
                 spacing: st.px(12)
 
-                Text {
+                // Nombre y, si es distinto, el de la cuenta.
+                Item {
                     width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    text: root.manualEntry ? "Log in" : root.displayName
-                    elide: Text.ElideRight
-                    color: st.text
-                    font.family: st.fontFamily
-                    font.pixelSize: st.fs(15)
-                    font.weight: Font.DemiBold
+                    height: nameLabel.implicitHeight
+                    Text {
+                        id: nameLabel
+                        width: Math.min(implicitWidth, parent.width)
+                        text: root.manualEntry ? "Log in" : root.displayName
+                        elide: Text.ElideRight
+                        color: st.text
+                        font.family: st.fontFamily
+                        font.pixelSize: st.fs(16)
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        anchors.left: nameLabel.right
+                        anchors.leftMargin: st.px(12)
+                        anchors.right: parent.right
+                        anchors.baseline: nameLabel.baseline
+                        horizontalAlignment: Text.AlignRight
+                        visible: text !== root.displayName && width > st.px(40)
+                        text: root.manualEntry ? "" : root.currentLogin
+                        elide: Text.ElideRight
+                        color: st.textDim
+                        font.family: st.fontFamily
+                        font.pixelSize: st.fs(12.5)
+                    }
                 }
 
                 InputField {
@@ -814,6 +878,7 @@ FocusScope {
                     }
                     input.onTextChanged: {
                         root.poke();
+                        notch.waves.agitate();
                         if (root.messageKind !== "" && !root.busy)
                             root.clearMessage();
                     }
@@ -839,6 +904,7 @@ FocusScope {
                     }
                     input.onTextChanged: {
                         root.poke();
+                        notch.waves.agitate();
                         if (text.length > 0 && !root.busy) {
                             if (root.authState === "failed")
                                 root.authState = "idle";
@@ -864,12 +930,13 @@ FocusScope {
                         id: submitButton
                         objectName: "submitButton"
                         style: st
-                        size: st.px(30)
+                        size: st.px(32)
                         icon: root.authState === "succeeded" ? "check" : "arrow-right"
                         label: "Log in"
                         busy: root.authState === "authenticating"
-                        fill: passwordField.text.length > 0 ? Qt.rgba(st.accent.r, st.accent.g, st.accent.b, 0.22) : st.fieldHover
-                        tint: passwordField.text.length > 0 ? st.accent : st.textDim
+                        readonly property bool armed: passwordField.text.length > 0 || root.busy
+                        fill: armed ? st.accent : st.fieldHover
+                        tint: armed ? st.inkOnFill : st.textDim
                         activeFocusOnTab: false
                         onClicked: root.submit()
                     }
@@ -880,10 +947,11 @@ FocusScope {
                     objectName: "loginButton"
                     style: st
                     visible: !root.needsPassword
-                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: parent.width
+                    height: st.px(40)
+                    maxWidth: parent.width
                     kind: "primary"
                     text: root.authState === "authenticating" ? "Logging in…" : "Log In"
-                    minWidth: st.px(140)
                     onClicked: root.submit()
                     Keys.onEscapePressed: root.collapse()
                 }
@@ -903,7 +971,6 @@ FocusScope {
                     }
                     Text {
                         width: parent.width - (root.messageKind === "error" ? st.px(23) : 0)
-                        horizontalAlignment: root.messageKind === "error" ? Text.AlignLeft : Text.AlignHCenter
                         text: root.message
                         color: root.messageKind === "error" ? st.error : st.textDim
                         wrapMode: Text.Wrap
@@ -916,7 +983,19 @@ FocusScope {
                     }
                 }
 
+                Text {
+                    objectName: "layoutHint"
+                    visible: kbLayouts.several && kbLayouts.chord !== ""
+                    width: parent.width
+                    text: kbLayouts.chord + " switches the keyboard layout"
+                    elide: Text.ElideRight
+                    color: st.textDim
+                    font.family: st.fontFamily
+                    font.pixelSize: st.fs(12.5)
+                }
+
                 Item {
+                    id: formFooter
                     width: parent.width
                     height: st.px(32)
 
@@ -929,66 +1008,75 @@ FocusScope {
                         icon: "monitor"
                         chevron: true
                         text: root.sessionCount > 0 ? root.sessionName : "No sessions"
-                        maxWidth: parent.width - powerRow.width - (keyboardButton.visible ? keyboardButton.width + st.px(8) : 0)
-                                  - st.px(16)
+                        maxWidth: parent.width - sideControls.width - st.px(16)
                         minWidth: st.px(80)
                         enabled: root.sessionCount > 0 && !root.busy && !root.attemptPending
                         onClicked: root.openSessions()
                         Accessible.name: "Session: " + text
                     }
 
-                    // Teclado virtual: sólo si es utilizable aquí (módulo presente y InputMethod=qtvirtualkeyboard).
-                    IconButton {
-                        id: keyboardButton
-                        objectName: "keyboardButton"
-                        style: st
-                        size: st.px(32)
-                        anchors.left: sessionButton.right
-                        anchors.leftMargin: st.px(8)
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: root.keyboardAvailable && root.keyboardFits && root.keyboardUseful
-                        icon: "keyboard"
-                        label: root.keyboardShown ? "Hide on-screen keyboard" : "Show on-screen keyboard"
-                        fill: root.keyboardShown ? Qt.rgba(st.accent.r, st.accent.g, st.accent.b, 0.22) : st.field
-                        tint: root.keyboardShown ? st.accent : st.text
-                        onClicked: root.toggleKeyboard()
-                    }
-
                     Row {
-                        id: powerRow
+                        id: sideControls
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: st.px(8)
 
+                        // Distribuciones; en X11 se sabe cuál está activa y las demás se atenúan.
+                        Text {
+                            objectName: "layoutLabel"
+                            visible: kbLayouts.several && formFooter.width >= st.px(380)
+                            anchors.verticalCenter: parent.verticalCenter
+                            rightPadding: st.px(4)
+                            textFormat: Text.StyledText
+                            text: kbLayouts.codes.map((c, i) => kbLayouts.current < 0 || i === kbLayouts.current
+                                                                ? c : "<font color=\"" + st.textFaint + "\">" + c + "</font>").join(" · ")
+                            color: st.textDim
+                            font.family: st.fontFamily
+                            font.pixelSize: st.fs(11.5)
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: st.px(0.8)
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: "Keyboard layouts: " + kbLayouts.codes.join(", ")
+                        }
+
+                        // Teclado virtual: sólo si es utilizable aquí (módulo presente y InputMethod=qtvirtualkeyboard).
                         IconButton {
-                            objectName: "suspendButton"
+                            objectName: "keyboardButton"
                             style: st
                             size: st.px(32)
-                            visible: root.canDo("suspend")
+                            visible: root.keyboardAvailable && root.keyboardFits && root.keyboardUseful
+                            icon: "keyboard"
+                            label: root.keyboardShown ? "Hide on-screen keyboard" : "Show on-screen keyboard"
+                            fill: root.keyboardShown ? st.accent : st.field
+                            tint: root.keyboardShown ? st.inkOnFill : st.text
+                            onClicked: root.toggleKeyboard()
+                        }
+
+                        component PowerButton: IconButton {
+                            required property string action
+                            style: st
+                            size: st.px(32)
+                            visible: root.canDo(action)
                             enabled: !root.busy
+                            onClicked: root.requestPower(action)
+                        }
+                        PowerButton {
+                            objectName: "suspendButton"
+                            action: "suspend"
                             icon: "moon"
                             label: "Sleep"
-                            onClicked: root.requestPower("suspend")
                         }
-                        IconButton {
+                        PowerButton {
                             objectName: "rebootButton"
-                            style: st
-                            size: st.px(32)
-                            visible: root.canDo("reboot")
-                            enabled: !root.busy
+                            action: "reboot"
                             icon: "restart"
                             label: "Restart"
-                            onClicked: root.requestPower("reboot")
                         }
-                        IconButton {
+                        PowerButton {
                             objectName: "poweroffButton"
-                            style: st
-                            size: st.px(32)
-                            visible: root.canDo("poweroff")
-                            enabled: !root.busy
+                            action: "poweroff"
                             icon: "power"
                             label: "Shut Down"
-                            onClicked: root.requestPower("poweroff")
                         }
                     }
                 }
@@ -1050,14 +1138,15 @@ FocusScope {
                     Accessible.name: "Sessions"
 
                     highlight: Rectangle {
-                        radius: st.px(10)
-                        color: sessionView.activeFocus ? st.fieldHover : st.field
+                        radius: st.plateRadius
+                        color: st.text
                     }
 
                     delegate: Item {
                         id: srow
                         required property int index
                         required property var model
+                        readonly property color ink: ListView.isCurrentItem ? st.inkOnFill : st.text
                         width: sessionView.width
                         height: sessionView.rowHeight
                         Text {
@@ -1068,7 +1157,7 @@ FocusScope {
                             anchors.verticalCenter: parent.verticalCenter
                             text: srow.model.name ?? ""
                             elide: Text.ElideRight
-                            color: st.text
+                            color: srow.ink
                             font.family: st.fontFamily
                             font.pixelSize: st.fs(14)
                             font.weight: srow.index === root.sessionIndex ? Font.DemiBold : Font.Normal
@@ -1081,7 +1170,7 @@ FocusScope {
                             visible: srow.index === root.sessionIndex
                             name: "check"
                             size: st.px(16)
-                            color: st.accent
+                            color: srow.ink
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -1117,40 +1206,56 @@ FocusScope {
                 spacing: st.px(12)
 
                 Row {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: st.px(8)
-                    Icon {
-                        name: confirmPage.c[0]
-                        size: st.px(18)
-                        color: st.text
+                    spacing: st.px(12)
+                    Rectangle {
+                        width: st.px(40)
+                        height: width
+                        radius: st.plateRadius
+                        color: st.field
+                        border.width: Math.max(1, st.px(1))
+                        border.color: st.line
                         anchors.verticalCenter: parent.verticalCenter
+                        Icon {
+                            anchors.centerIn: parent
+                            name: confirmPage.c[0]
+                            size: st.px(19)
+                            color: st.text
+                        }
                     }
-                    Text {
-                        text: confirmPage.c[1]
-                        color: st.text
-                        font.family: st.fontFamily
-                        font.pixelSize: st.fs(15)
-                        font.weight: Font.DemiBold
+                    Column {
+                        width: confirmColumn.width - st.px(52)
+                        spacing: st.px(2)
                         anchors.verticalCenter: parent.verticalCenter
+                        Text {
+                            width: parent.width
+                            text: confirmPage.c[1]
+                            elide: Text.ElideRight
+                            color: st.text
+                            font.family: st.fontFamily
+                            font.pixelSize: st.fs(16)
+                            font.weight: Font.DemiBold
+                        }
+                        Text {
+                            width: parent.width
+                            text: confirmPage.c[2]
+                            elide: Text.ElideRight
+                            color: st.textDim
+                            font.family: st.fontFamily
+                            font.pixelSize: st.fs(13)
+                        }
                     }
-                }
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    text: confirmPage.c[2]
-                    color: st.textDim
-                    font.family: st.fontFamily
-                    font.pixelSize: st.fs(13)
                 }
                 Row {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: st.px(10)
+                    id: confirmButtons
+                    spacing: st.px(8)
+                    readonly property real each: (confirmColumn.width - spacing) / 2
                     PillButton {
                         id: cancelButton
                         objectName: "cancelButton"
                         style: st
                         text: "Cancel"
-                        minWidth: st.px(120)
+                        width: confirmButtons.each
+                        height: st.px(38)
                         onClicked: root.cancelPower()
                         KeyNavigation.right: confirmButton
                         KeyNavigation.tab: confirmButton
@@ -1161,7 +1266,8 @@ FocusScope {
                         style: st
                         kind: "danger"
                         text: confirmPage.c[3]
-                        minWidth: st.px(120)
+                        width: confirmButtons.each
+                        height: st.px(38)
                         onClicked: root.confirmPower()
                         KeyNavigation.left: cancelButton
                         KeyNavigation.tab: cancelButton
@@ -1196,6 +1302,12 @@ FocusScope {
             onHoveredChanged: if (!hovered) last = Qt.point(-1, -1)
         }
     }
+    Pointer {
+        z: 2000
+        style: st
+        active: root.wayland
+    }
+
     /** El teclado sigue al puntero en esta pantalla (sólo si tiene formulario). */
     readonly property bool keyboardFollowsPointer: pointerFocus.enabled
 

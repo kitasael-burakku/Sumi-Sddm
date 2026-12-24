@@ -3,9 +3,9 @@
 
 _sumi_sddm_pairs() {
     if [[ $PREFIX == *=* ]]; then
-        compadd -- backgroundFill=crop backgroundFill=fit backgroundFill=stretch notchStartExpanded=true notchStartExpanded=false clockPosition=center clockPosition=top-left clockPosition=top-right clockPosition=bottom-left clockPosition=bottom-right clockFormat=24h clockFormat=12h clockSeconds=true clockSeconds=false clockWeight=thin clockWeight=light clockWeight=regular clockWeight=medium userStrip=always userStrip=auto userStrip=never userNames=true userNames=false manualUser=auto manualUser=always manualUser=never showShutdown=true showShutdown=false showRestart=true showRestart=false showSuspend=true showSuspend=false animations=true animations=false multiMonitor=all multiMonitor=primary
+        compadd -- backgroundFill=crop backgroundFill=fit backgroundFill=stretch notchStartExpanded=true notchStartExpanded=false waves=true waves=false waveReact=true waveReact=false clockPosition=center clockPosition=top-left clockPosition=top-right clockPosition=bottom-left clockPosition=bottom-right clockFormat=24h clockFormat=12h clockSeconds=true clockSeconds=false clockWeight=thin clockWeight=light clockWeight=regular clockWeight=medium userStrip=always userStrip=auto userStrip=never userNames=true userNames=false manualUser=auto manualUser=always manualUser=never showShutdown=true showShutdown=false showRestart=true showRestart=false showSuspend=true showSuspend=false animations=true animations=false multiMonitor=all multiMonitor=primary
     else
-        compadd -S '' -- background= backgroundFill= blurRadius= dimOpacity= backgroundColor= accentColor= textColor= errorColor= notchColor= fieldColor= fontFamily= uiScale= fontScale= notchCompactWidth= notchCompactHeight= notchExpandedWidth= notchRadius= notchShoulder= notchStartExpanded= notchIdleCollapse= clockPosition= clockFormat= clockSeconds= clockScale= clockWeight= clockOffsetX= clockOffsetY= dateFormat= userStrip= avatarSize= userNames= userInactiveOpacity= userStripMargin= manualUser= showShutdown= showRestart= showSuspend= animations= animationSpeed= multiMonitor= authTimeout=
+        compadd -S '' -- background= backgroundFill= blurRadius= dimOpacity= backgroundColor= accentColor= textColor= errorColor= notchColor= fieldColor= fontFamily= uiScale= fontScale= notchCompactWidth= notchCompactHeight= notchExpandedWidth= notchRadius= notchShoulder= notchStartExpanded= notchIdleCollapse= waves= waveSize= waveSpeed= waveOpacity= waveColor= waveReact= clockPosition= clockFormat= clockSeconds= clockScale= clockWeight= clockOffsetX= clockOffsetY= dateFormat= userStrip= avatarSize= userNames= userInactiveOpacity= userStripMargin= manualUser= showShutdown= showRestart= showSuspend= animations= animationSpeed= multiMonitor= authTimeout=
     fi
 }
 
@@ -214,7 +214,7 @@ _sumi_sddm_config_get() {
         '(--help)-h[show this help message and exit]' \
         '(-h)--help[show this help message and exit]' \
         '--json[respuesta JSON]' \
-        '1:key:(background backgroundFill blurRadius dimOpacity backgroundColor accentColor textColor errorColor notchColor fieldColor fontFamily uiScale fontScale notchCompactWidth notchCompactHeight notchExpandedWidth notchRadius notchShoulder notchStartExpanded notchIdleCollapse clockPosition clockFormat clockSeconds clockScale clockWeight clockOffsetX clockOffsetY dateFormat userStrip avatarSize userNames userInactiveOpacity userStripMargin manualUser showShutdown showRestart showSuspend animations animationSpeed multiMonitor authTimeout)' || return
+        '1:key:(background backgroundFill blurRadius dimOpacity backgroundColor accentColor textColor errorColor notchColor fieldColor fontFamily uiScale fontScale notchCompactWidth notchCompactHeight notchExpandedWidth notchRadius notchShoulder notchStartExpanded notchIdleCollapse waves waveSize waveSpeed waveOpacity waveColor waveReact clockPosition clockFormat clockSeconds clockScale clockWeight clockOffsetX clockOffsetY dateFormat userStrip avatarSize userNames userInactiveOpacity userStripMargin manualUser showShutdown showRestart showSuspend animations animationSpeed multiMonitor authTimeout)' || return
     _arguments -S "${specs[@]}"
 }
 
@@ -236,7 +236,7 @@ _sumi_sddm_config_unset() {
         '(-h)--help[show this help message and exit]' \
         '--json[respuesta JSON]' \
         '--expect=[escribe sólo si la configuración sigue con esta huella (la «stamp» de config show)]:HUELLA:' \
-        '*:keys:(background backgroundFill blurRadius dimOpacity backgroundColor accentColor textColor errorColor notchColor fieldColor fontFamily uiScale fontScale notchCompactWidth notchCompactHeight notchExpandedWidth notchRadius notchShoulder notchStartExpanded notchIdleCollapse clockPosition clockFormat clockSeconds clockScale clockWeight clockOffsetX clockOffsetY dateFormat userStrip avatarSize userNames userInactiveOpacity userStripMargin manualUser showShutdown showRestart showSuspend animations animationSpeed multiMonitor authTimeout)' || return
+        '*:keys:(background backgroundFill blurRadius dimOpacity backgroundColor accentColor textColor errorColor notchColor fieldColor fontFamily uiScale fontScale notchCompactWidth notchCompactHeight notchExpandedWidth notchRadius notchShoulder notchStartExpanded notchIdleCollapse waves waveSize waveSpeed waveOpacity waveColor waveReact clockPosition clockFormat clockSeconds clockScale clockWeight clockOffsetX clockOffsetY dateFormat userStrip avatarSize userNames userInactiveOpacity userStripMargin manualUser showShutdown showRestart showSuspend animations animationSpeed multiMonitor authTimeout)' || return
     _arguments -S "${specs[@]}"
 }
 

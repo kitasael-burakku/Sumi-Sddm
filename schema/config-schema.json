@@ -27,7 +27,7 @@
     { "key": "backgroundColor", "group": "background", "type": "color", "default": "#0c0d10",
       "label": "Base colour", "doc": "Color base, visible mientras carga la imagen o si falla." },
 
-    { "key": "accentColor", "group": "colors", "type": "color", "default": "#a9bdff", "label": "Accent", "doc": "Acento: anillos de foco, botón de enviar." },
+    { "key": "accentColor", "group": "colors", "type": "color", "default": "#a9bdff", "label": "Accent", "doc": "Acento: anillos de foco, botón de enviar, día y dos puntos del reloj." },
     { "key": "textColor", "group": "colors", "type": "color", "default": "#f3f3f5", "label": "Text", "doc": "Texto principal (los secundarios son este color con transparencia)." },
     { "key": "errorColor", "group": "colors", "type": "color", "default": "#ff8f87", "label": "Error", "doc": "Mensajes de error y botón de confirmación de energía." },
     { "key": "notchColor", "group": "colors", "type": "color", "default": "#000000", "label": "Login Edge", "doc": "Relleno de Login Edge." },
@@ -55,6 +55,18 @@
       "label": "Start expanded", "doc": "true = Login Edge empieza desplegado; false = recogido (escribir lo despliega igualmente)." },
     { "key": "notchIdleCollapse", "group": "notch", "type": "integer", "default": 60, "min": 5, "max": 600, "allowZero": true, "step": 5,
       "label": "Collapse after", "unit": "s", "help": "0 never collapses", "doc": "Segundos sin actividad para recogerse y borrar la contraseña escrita: 0 (nunca) o 5–600." },
+    { "key": "waves", "group": "notch", "type": "bool", "default": true,
+      "label": "Waves", "help": "Waves around Login Edge", "doc": "Ondas alrededor de Login Edge." },
+    { "key": "waveSize", "group": "notch", "type": "number", "default": 1.0, "min": 0.25, "max": 2.0, "step": 0.05,
+      "label": "Wave size", "doc": "Altura y separación de las ondas, 0.25–2." },
+    { "key": "waveSpeed", "group": "notch", "type": "number", "default": 1.0, "min": 0, "max": 3.0, "step": 0.05,
+      "label": "Wave speed", "help": "0 keeps them still", "doc": "Velocidad de las ondas, 0–3 (0 = quietas). Se multiplica por animationSpeed; con animations=false o el renderizador software no se mueven." },
+    { "key": "waveOpacity", "group": "notch", "type": "number", "default": 1.0, "min": 0.25, "max": 2.5, "step": 0.05,
+      "label": "Wave strength", "help": "Higher is easier to see", "doc": "Intensidad de las ondas, 0.25–2.5 (más = se ven más)." },
+    { "key": "waveColor", "group": "notch", "type": "color", "default": "#a9bdff",
+      "label": "Wave colour", "doc": "Color de las ondas (no sigue a accentColor)." },
+    { "key": "waveReact", "group": "notch", "type": "bool", "default": true,
+      "label": "React", "help": "To typing, to the password check and to errors", "doc": "Las ondas se avivan al escribir, corren mientras se comprueba la contraseña y toman errorColor si falla." },
 
     { "key": "clockPosition", "group": "clock", "type": "enum", "default": "center",
       "values": ["center", "top-left", "top-right", "bottom-left", "bottom-right"], "label": "Position", "doc": "Posición del reloj." },
@@ -93,7 +105,7 @@
       "label": "Speed", "help": "2 = half the duration", "doc": "Multiplicador de velocidad: duración = base / velocidad, 0.25–3." },
 
     { "key": "multiMonitor", "group": "behaviour", "type": "enum", "default": "all", "values": ["all", "primary"],
-      "label": "Several screens", "help": "primary leaves other screens with background and clock", "doc": "all (inicio de sesión en todas las pantallas) | primary (las demás sólo fondo y reloj)." },
+      "label": "Several screens", "help": "primary leaves other screens with background and clock", "doc": "all (inicio de sesión en todas las pantallas) | primary (las demás sólo fondo y reloj). En un greeter Wayland vale siempre all." },
     { "key": "authTimeout", "group": "behaviour", "type": "integer", "default": 30, "min": 5, "max": 120, "step": 5,
       "label": "Login timeout", "unit": "s", "doc": "Segundos de espera a la respuesta del inicio de sesión antes de reactivar el formulario." }
   ]

@@ -55,6 +55,20 @@ TestCase {
         verify(corner.r > 0.9 && corner.g < 0.15, "esquina: se ve el fondo rojo, recortado en círculo (" + corner + ")");
     }
 
+    // Con más de 7 usuarios SDDM da a todos el icono genérico: entonces se busca el de AccountsService.
+    function test_generic_icon_with_many_users() {
+        const box = createTemporaryObject(avatarC, tc);
+        const av = box.avatar;
+        const dir = av.trustedDirs[0];
+        av.userName = "avatar-wide.png";     // hace de icono de AccountsService: trustedDirs[0] + usuario
+        av.trustedDirs = [dir, "/usr/share/"];
+        av.source = "/usr/share/sddm/faces/.face.icon";
+        verify(av.genericFace, "con pocos usuarios, el genérico significa que no tiene avatar");
+        av.genericUnreliable = true;
+        compare(av.imagePath, dir + "avatar-wide.png");
+        tryVerify(() => av.showingImage, 5000);
+    }
+
     // Fase D (D4): al cambiar de tamaño en caliente (cambio de resolución), el avatar se vuelve a decodificar con otro
     // sourceSize; tiene que seguir viéndose (en una VM con X11 quedaba un anillo vacío).
     function test_round_image_survives_a_size_change() {

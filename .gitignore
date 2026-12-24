@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 /build/
 /tests/out/
+/packaging/arch/pkg/
+/packaging/arch/src/
+/packaging/arch/*.pkg.tar.zst

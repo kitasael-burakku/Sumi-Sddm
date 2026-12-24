@@ -1,7 +1,7 @@
 import QtQuick
 
 /*
- * Botón circular con icono. `label` es su nombre accesible (no se pinta).
+ * Botón cuadrado con icono. `label` es su nombre accesible (no se pinta).
  * Se activa con clic, Intro, Enter o Espacio.
  */
 Item {
@@ -14,6 +14,9 @@ Item {
     property color tint: style.text
     property color fill: style.field
     property bool busy: false
+
+    /** Al señalar: el tono de las placas, o el propio aclarado si el botón va relleno de otro color. */
+    readonly property color hoverFill: Qt.colorEqual(fill, style.field) ? style.fieldHover : Qt.lighter(fill, 1.08)
 
     signal clicked
 
@@ -29,9 +32,10 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: width / 2
-        color: mouse.pressed ? Qt.darker(root.style.fieldHover, 1.1)
-             : mouse.containsMouse || root.activeFocus ? root.style.fieldHover : root.fill
+        radius: root.style.plateRadius
+        color: mouse.pressed ? Qt.darker(root.hoverFill, 1.1)
+             : mouse.containsMouse || root.activeFocus ? root.hoverFill
+             : root.fill
         Behavior on color {
             ColorAnimation {
                 duration: root.style.dur(120)
@@ -42,7 +46,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         anchors.margins: -root.style.px(3)
-        radius: width / 2
+        radius: root.style.plateRadius + root.style.px(3)
         color: "transparent"
         border.width: Math.max(1, root.style.px(2))
         border.color: root.style.focusRing
