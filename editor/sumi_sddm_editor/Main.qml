@@ -109,7 +109,7 @@ ApplicationWindow {
     color: Tones.appBackground
     font.family: Tones.sans
     font.pixelSize: Tones.bodySize
-    // Lo que Fusion pinta por su cuenta (información emergente, diálogos de QML, indicadores) toma Black Frost de
+    // Lo que Fusion pinta por su cuenta (información emergente, diálogos de QML, indicadores) toma Minimaru de
     // aquí, en la variante clara u oscura que corresponda al escritorio.
     palette.window: Tones.appBackground
     palette.windowText: Tones.textPrimary
@@ -126,11 +126,11 @@ ApplicationWindow {
     palette.midlight: Tones.hoverSurface
     palette.mid: Tones.borderDefault
     palette.dark: Tones.textMuted          // p. ej. el indicador de actividad de Fusion
-    palette.shadow: Tones.ink
+    palette.shadow: Tones.separation
     palette.toolTipBase: Tones.overlaySurface
     palette.toolTipText: Tones.textPrimary
     palette.link: Tones.accent
-    palette.linkVisited: Tones.glacier
+    palette.linkVisited: Tones.mauve
 
     SettingsCatalog { id: catalog }
 
@@ -260,15 +260,7 @@ ApplicationWindow {
         background: null          // la dibuja LiquidSurface
         contentItem: RowLayout {
             spacing: Tones.space3
-            Rectangle {
-                implicitWidth: 28
-                implicitHeight: 28
-                radius: width / 2
-                color: Tones.transparent
-                border.width: Tones.stroke
-                border.color: Tones.borderDefault
-                SettingsIcon { name: "notch"; color: Tones.accent; anchors.centerIn: parent }
-            }
+            Mark {}
             Label {
                 text: "Sumi Settings"
                 font.pixelSize: Tones.appTitleSize

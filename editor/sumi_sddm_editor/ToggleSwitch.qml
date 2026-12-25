@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// Switch recipe: a round track and a drop; off = left on a control fill, on = right on frost. The drop stretches
+// Switch recipe: a round track and a drop; off = left on a control fill, on = right on the accent. The drop stretches
 // halfway across, the same in both directions.
 Switch {
     id: root

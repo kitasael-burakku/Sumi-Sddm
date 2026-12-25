@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Shapes
 
-// Checkbox recipe: 18 × 18, round corners, visible control border, frost fill with a dark check when checked.
+// Checkbox recipe: 18 × 18, round corners, visible control border, accent fill with a dark check when checked.
 CheckBox {
     id: root
 

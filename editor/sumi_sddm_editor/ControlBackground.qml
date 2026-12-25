@@ -4,7 +4,7 @@ import QtQuick
  * The pill behind every button and selector.
  *
  *   secondary (default)   control fill, visible control border
- *   primary               frost fill, dark text (one dominant action per context)
+ *   primary               accent fill, dark text (one dominant action per context)
  *   quiet (ghost)         transparent until hovered
  *   destructive           error text; error tint and border when hovered or armed
  *   selected              selected fill (navigation, options)

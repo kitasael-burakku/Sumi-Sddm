@@ -3,82 +3,79 @@ pragma Singleton
 import QtQuick
 
 /**
- * Liquid Frost: the single source of the editor's look (colours, spacing, geometry, type, motion).
+ * Minimaru: the single source of the editor's look (colours, spacing, geometry, type, motion).
  *
- * Neutral surfaces, frost blue only for interaction and emphasis. The window's frame is one liquid body
+ * Neutral, slightly warm surfaces; teal only for interaction and emphasis. The window's frame is one liquid body
  * (LiquidSurface.qml) and controls are drops: pills and round corners. Whatever comes in goes out the same way, in the
- * same time (see "motion"). It follows the desktop's light or
- * dark mode (the application palette that KDE, GNOME or qt6ct set): dark = near-black surfaces with frost accents, as
- * specified; light = near-white surfaces with the same blue, darkened so it keeps its contrast on white. The login
- * screen being edited (the preview) has its own colours and is never restyled to match either.
+ * same time (see "motion"). It follows the desktop's light or dark mode (the application palette that KDE, GNOME or
+ * qt6ct set) with Minimaru or Minimaru Light; it does not follow other desktop themes. The login screen being edited
+ * (the preview) has its own colours and is never restyled to match either.
  */
 QtObject {
     readonly property SystemPalette system: SystemPalette {}
     readonly property bool dark: system.window.hslLightness < 0.5
 
-    // ---- core palette ----------------------------------------------------------------------------------------------
-    readonly property color ink: "#090B10"
-    readonly property color graphite: "#11141B"
-    readonly property color slate: "#1A202B"
-    readonly property color frost: "#A6C8FA"
-    readonly property color glacier: "#7699D0"
-    readonly property color snow: "#F0F3FA"
-    readonly property color mist: "#B1BACB"
-    /** Frost blue for light surfaces: same hue, dark enough for text and boundaries on white. */
-    readonly property color deepFrost: "#2A5BA8"
+    // ---- Minimaru: the theme's own colours (dark, light); the rest is derived from them ----------------------------
+    readonly property color primary: dark ? "#90CECE" : "#256565"
+    readonly property color primaryInk: dark ? "#0D0D0D" : "#FBFAF7"
+    readonly property color mauve: dark ? "#CEB6DF" : "#654F74"
+    readonly property color sand: dark ? "#CFBF9F" : "#695636"
+    readonly property color ground: dark ? "#1A1A1A" : "#F3F1ED"
+    readonly property color groundInk: dark ? "#E8E8E8" : "#23211E"
 
     // ---- surfaces --------------------------------------------------------------------------------------------------
-    readonly property color appBackground: dark ? "#0D0F14" : "#F5F7FA"
-    readonly property color chromeBackground: dark ? ink : "#ECF0F5"
-    readonly property color sidebarBackground: dark ? graphite : "#EFF2F7"
-    readonly property color previewBackground: dark ? "#10131A" : "#EDF1F6"
-    readonly property color groupSurface: dark ? "#151922" : "#FFFFFF"
-    readonly property color controlSurface: dark ? slate : "#F7F9FC"
-    readonly property color hoverSurface: dark ? "#222A37" : "#E7EDF5"
-    readonly property color pressedSurface: dark ? "#2C3748" : "#D9E2EE"
-    readonly property color selectedSurface: dark ? "#23364E" : "#CDDEF7"
-    readonly property color overlaySurface: dark ? "#151922" : "#FFFFFF"
-    readonly property color disabledSurface: dark ? graphite : "#EEF1F5"
+    readonly property color appBackground: ground
+    readonly property color chromeBackground: dark ? "#141414" : "#EBE8E2"
+    readonly property color sidebarBackground: dark ? "#1E1E1D" : "#EEEBE5"
+    readonly property color previewBackground: dark ? "#1C1C1B" : "#EDEAE4"
+    readonly property color groupSurface: dark ? "#212120" : "#FBFAF7"
+    readonly property color controlSurface: dark ? "#282827" : "#F8F6F2"
+    readonly property color hoverSurface: dark ? "#31312F" : "#EAE7E0"
+    readonly property color pressedSurface: dark ? "#3A3A3A" : "#DDDAD2"
+    readonly property color selectedSurface: dark ? "#294040" : "#CCDFDB"
+    readonly property color overlaySurface: dark ? "#212120" : "#FBFAF7"
+    readonly property color disabledSurface: dark ? "#1E1E1D" : "#EEEBE5"
     /** The liquid body: title bar, sidebar, footer and preview are one surface, a step off the background. */
-    readonly property color liquid: dark ? "#171C26" : "#E6ECF4"
-    readonly property color liquidRim: dark ? "#2B3443" : "#CCD5E1"
+    readonly property color liquid: dark ? "#242423" : "#E6E3DC"
+    readonly property color liquidRim: dark ? "#3A3A3A" : "#C7C5C0"
     /** Bands around the greeter render: black in both modes, like the screen it stands for. */
     readonly property color previewLetterbox: "#000000"
     /** Checkerboard behind a colour swatch with alpha (only where the setting accepts #aarrggbb). */
     readonly property color checkerLight: "#FFFFFF"
-    readonly property color checkerDark: "#C8CCD4"
+    readonly property color checkerDark: "#C7C5C0"
     /** Separation between a focus ring or a slider thumb and what it surrounds. */
-    readonly property color separation: dark ? ink : "#FFFFFF"
+    readonly property color separation: dark ? "#0D0D0D" : "#FBFAF7"
 
     // ---- content ---------------------------------------------------------------------------------------------------
-    readonly property color textPrimary: dark ? snow : "#0E131B"
-    readonly property color textSecondary: dark ? mist : "#3B4657"
-    readonly property color textMuted: dark ? "#8996AB" : "#566275"
-    readonly property color textDisabled: dark ? "#697588" : "#8C96A5"
-    readonly property color textOnAccent: dark ? ink : "#FFFFFF"
+    readonly property color textPrimary: groundInk
+    readonly property color textSecondary: dark ? "#C2C1BE" : "#45433F"
+    readonly property color textMuted: dark ? "#A8A8A8" : "#5B5954"
+    readonly property color textDisabled: dark ? "#777770" : "#8F8D86"
+    readonly property color textOnAccent: primaryInk
 
     // ---- borders ---------------------------------------------------------------------------------------------------
-    readonly property color borderSubtle: dark ? "#252C38" : "#E0E5ED"
-    readonly property color borderDefault: dark ? "#343F50" : "#CBD3DF"
-    readonly property color controlBorder: dark ? "#65748A" : "#7A8597"
-    readonly property color borderHover: dark ? "#8996AB" : "#566275"
+    readonly property color borderSubtle: dark ? "#2E2E2D" : "#E0DDD6"
+    readonly property color borderDefault: dark ? "#3A3A3A" : "#C7C5C0"
+    readonly property color controlBorder: dark ? "#7E7D75" : "#74736B"
+    readonly property color borderHover: dark ? "#A8A8A8" : "#54524E"
     readonly property color focusRing: accent
 
     // ---- accent ----------------------------------------------------------------------------------------------------
-    readonly property color accent: dark ? frost : deepFrost
-    readonly property color accentHover: dark ? "#BED8FF" : "#234E92"
-    readonly property color accentPressed: dark ? "#8BB1EB" : "#1D417A"
+    readonly property color accent: primary
+    readonly property color accentHover: dark ? "#A9DEDE" : "#1D5454"
+    readonly property color accentPressed: dark ? "#78B6B6" : "#164343"
     readonly property color modified: accent
 
     // ---- semantic (always paired with text or an icon) -------------------------------------------------------------
-    readonly property color success: dark ? "#94D5B5" : "#1D6B47"
-    readonly property color successSurface: dark ? "#142720" : "#E2F2EA"
-    readonly property color warning: dark ? "#E8C384" : "#875600"
-    readonly property color warningSurface: dark ? "#2A2115" : "#FAF0DC"
-    readonly property color error: dark ? "#F1A0A5" : "#B0303A"
-    readonly property color errorSurface: dark ? "#301B22" : "#FBE6E8"
+    readonly property color success: dark ? "#A6CFA0" : "#3A6136"
+    readonly property color successSurface: dark ? "#1F2B1E" : "#E1EBDC"
+    readonly property color warning: sand
+    readonly property color warningSurface: dark ? "#2D2920" : "#F0E8D8"
+    /** The theme's red (#B85C50, #9A463B), moved just enough to be read as text on every surface. */
+    readonly property color error: dark ? "#E39A8F" : "#94402F"
+    readonly property color errorSurface: dark ? "#33211F" : "#F5E1DC"
     readonly property color info: accent
-    readonly property color infoSurface: dark ? "#17263B" : "#E2ECFA"
+    readonly property color infoSurface: dark ? "#1E2C2C" : "#DCE9E7"
     readonly property color transparent: "transparent"
 
     // ---- spacing (logical px; Qt applies the device pixel ratio) ---------------------------------------------------
@@ -106,7 +103,7 @@ QtObject {
     readonly property int swell: 36
     readonly property int stroke: 1
     readonly property int focusStroke: 2
-    /** Gap between a control and its focus ring, so a frost-filled control keeps a dark separation. */
+    /** Gap between a control and its focus ring, so a accent-filled control keeps a dark separation. */
     readonly property int focusGap: 1
     readonly property int iconSize: 16
     readonly property int checkSize: 18

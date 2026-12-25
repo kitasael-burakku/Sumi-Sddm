@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// Slider recipe: 4 px track (control border → frost), 16 px round frost thumb, 32 px tall hit area.
+// Slider recipe: 4 px track (control border → accent), 16 px round accent thumb, 32 px tall hit area.
 Slider {
     id: root
 

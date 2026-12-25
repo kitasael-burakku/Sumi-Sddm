@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 /**
  * One setting inside a group: label and helper text on the left, the control on the right, and between them, always
- * next to the control, the customised marker (a small frost dot) and the local reset. When the control does not
+ * next to the control, the customised marker (a small accent dot) and the local reset. When the control does not
  * fit beside the label it moves below it, full width, instead of clipping or shrinking text.
  */
 GridLayout {

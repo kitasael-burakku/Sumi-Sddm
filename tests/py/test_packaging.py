@@ -26,6 +26,18 @@ class PackagingTest(unittest.TestCase):
         self.assertIsNotNone(m, "pkgver literal")
         self.assertEqual(m.group(1), (ROOT / "VERSION").read_text().strip())
 
+    def test_icon_and_title_bar_mark_are_the_same(self):
+        """El isotipo: dos figuras planas y nada más, con la misma geometría y colores en el SVG y en Mark.qml."""
+        svg = " ".join((ROOT / "editor" / "icon.svg").read_text().split())
+        self.assertEqual(re.findall(r"<(\w+)", svg), ["svg", "path", "rect"])
+        shape = "M12 28 Q12 14 26 14 H74 Q88 14 88 28 V35 H62 Q45 35 45 52 V86 H26 Q12 86 12 72Z"
+        self.assertIn(f'd="{shape}"', svg)
+        self.assertIn('x="54" y="44" width="34" height="42" rx="12"', svg)
+        mark = (ROOT / "editor" / "sumi_sddm_editor" / "Mark.qml").read_text()
+        self.assertIn(f'path: "{shape}"', mark)
+        self.assertIn("x: 54; y: 44; width: 34; height: 42; radius: 12", mark)
+        self.assertEqual(re.findall(r'fill="(#\w+)"', svg), re.findall(r'fillColor: "(#\w+)"', mark))
+
     def test_license_files_exist(self):
         text = (ROOT / "packaging" / "arch" / "PKGBUILD").read_text()
         self.assertIn('"$src/LICENSE"', text)

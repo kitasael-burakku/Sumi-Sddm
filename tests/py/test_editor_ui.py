@@ -1103,7 +1103,7 @@ QtObject {
                                       "success", "info")
                   for bg in ("appBackground", "chromeBackground", "sidebarBackground", "previewBackground",
                              "liquid", "groupSurface", "controlSurface", "hoverSurface", "selectedSurface", "overlaySurface")
-                  # lo seleccionado pasa su texto a primario o escarcha: el atenuado nunca va sobre esa superficie
+                  # lo seleccionado pasa su texto a primario o de acento: el atenuado nunca va sobre esa superficie
                   if (fg, bg) != ("textMuted", "selectedSurface")] + [
         ("textOnAccent", "accent"), ("textOnAccent", "accentHover"), ("textOnAccent", "accentPressed"),
         ("error", "errorSurface"), ("warning", "warningSurface"), ("success", "successSurface"),
@@ -1115,14 +1115,14 @@ QtObject {
 
     def test_light_and_dark(self):
         # Lo que hacen KDE, GNOME (su tema de plataforma) o qt6ct: dar a la aplicación una paleta clara u oscura,
-        # también con la ventana abierta (quien cambia el modo del escritorio con el editor en marcha). Liquid Frost
+        # también con la ventana abierta (quien cambia el modo del escritorio con el editor en marcha). Minimaru
         # la sigue (variante oscura o clara) y en las dos cumple los contrastes. Offscreen no tiene tema: se fija.
         from PySide6.QtGui import QPalette
         self.open(program=str(CLI))
         self.ready()
         names = {n for pair in self.TEXT_PAIRS + self.BOUNDARY_PAIRS for n in pair} | {"dark", "appBackground"}
         try:
-            for base, dark, background in (("#2b2d31", True, "#0d0f14"), ("#efefef", False, "#f5f7fa")):
+            for base, dark, background in (("#2b2d31", True, "#1a1a1a"), ("#efefef", False, "#f3f1ed")):
                 QGuiApplication.setPalette(QPalette(QColor(base)))
                 spin(0.1)
                 t = self.tones(*names)

@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 /**
- * Sidebar row: 16 px icon, label, and a plain frost count of customised settings (hidden at zero).
+ * Sidebar row: 16 px icon, label, and a plain accent count of customised settings (hidden at zero).
  * Hover = hover fill; active = primary text over the bead, which the sidebar draws and slides; focus = its own outline.
  */
 ItemDelegate {

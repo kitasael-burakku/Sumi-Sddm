@@ -111,7 +111,7 @@ Item {
 
     Component {
         id: segmentsC
-        // Una sola píldora con segmentos contiguos; el activo lo marca una gota escarcha que se desliza hasta él.
+        // Una sola píldora con segmentos contiguos; el activo lo marca una gota de color que se desliza hasta él.
         Pane {
             id: segments
             objectName: "segments"

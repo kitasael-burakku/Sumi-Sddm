@@ -1,6 +1,6 @@
 import QtQuick
 
-// Keyboard focus: a 2 px frost outline just outside the control, with a 1 px dark gap. It never changes the
+// Keyboard focus: a 2 px accent outline just outside the control, with a 1 px dark gap. It never changes the
 // control's size and is independent of hover and selection.
 // `inset` keeps it inside for full-width rows, whose outside a scroll view would clip.
 Rectangle {
