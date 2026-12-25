@@ -3,7 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-// Selector recipe: input geometry with a trailing chevron; the menu is a square overlay with rectangular rows.
+// Selector recipe: input geometry with a trailing chevron; the menu is a round overlay with round rows.
 ComboBox {
     id: root
 
@@ -56,38 +56,36 @@ ComboBox {
             elide: Text.ElideRight
         }
         background: Rectangle {
+            radius: Tones.cornerRadius
             color: option.down ? Tones.pressedSurface
                 : option.highlighted || option.hovered ? Tones.hoverSurface
                 : option.current ? Tones.selectedSurface : Tones.transparent
-            Rectangle {
-                visible: option.current
-                width: Tones.indicatorWidth
-                height: parent.height
-                color: Tones.accent
-            }
         }
     }
     popup: Popup {
         y: root.height + Tones.space1
         width: root.width
-        implicitHeight: Math.min(contentItem.implicitHeight + 2 * Tones.stroke,
+        implicitHeight: Math.min(contentItem.implicitHeight + 2 * Tones.space1,
                                  root.Window.height - topMargin - bottomMargin)
         topMargin: Tones.space2
         bottomMargin: Tones.space2
-        padding: Tones.stroke
+        padding: Tones.space1
+        transformOrigin: Popup.Top
         contentItem: ListView {
             clip: true
             implicitHeight: contentHeight
             model: root.delegateModel
             currentIndex: root.highlightedIndex
             highlightMoveDuration: 0
-            ScrollBar.vertical: SquareScrollBar {}
+            ScrollBar.vertical: RoundScrollBar {}
         }
         background: Rectangle {
+            radius: Tones.overlayRadius
             color: Tones.overlaySurface
             border.width: Tones.stroke
             border.color: Tones.controlBorder
         }
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Tones.overlayDuration } }
+        enter: Unfold {}
+        exit: Unfold { leaving: true }
     }
 }

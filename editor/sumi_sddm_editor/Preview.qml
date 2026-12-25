@@ -30,10 +30,7 @@ SettingsScroll {
 
     function focusPanel() { scene.forceActiveFocus(Qt.TabFocusReason); }
 
-    background: Rectangle {
-        color: Tones.previewBackground
-        Rectangle { width: Tones.stroke; height: parent.height; color: Tones.borderSubtle }
-    }
+    background: null          // la dibuja LiquidSurface
 
     Item {
         width: root.availableWidth
@@ -96,7 +93,7 @@ SettingsScroll {
                 color: Tones.previewLetterbox
                 border.width: Tones.stroke
                 border.color: Tones.controlBorder
-                radius: Tones.cornerRadius
+                radius: Tones.cornerRadius + Tones.space1
 
                 Item {
                     id: frameInset

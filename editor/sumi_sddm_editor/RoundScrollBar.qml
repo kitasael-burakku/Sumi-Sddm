@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// A thin square scroll bar: muted thumb, brighter when hovered or dragged.
+// A thin round scroll bar: muted thumb, brighter when hovered or dragged.
 ScrollBar {
     id: root
 
@@ -11,7 +11,7 @@ ScrollBar {
     contentItem: Rectangle {
         implicitWidth: root.hovered || root.pressed ? 8 : 6
         implicitHeight: implicitWidth
-        radius: Tones.cornerRadius
+        radius: width / 2
         color: root.pressed ? Tones.textSecondary : root.hovered ? Tones.borderHover : Tones.controlBorder
         opacity: root.policy === ScrollBar.AlwaysOn || (root.active && root.size < 1.0) ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Tones.overlayDuration } }

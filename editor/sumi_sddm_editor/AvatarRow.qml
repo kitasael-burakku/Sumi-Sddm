@@ -113,6 +113,6 @@ Item {
         color: Tones.transparent
         border.width: Tones.focusStroke
         border.color: Tones.accent
-        radius: Tones.cornerRadius
+        radius: Tones.groupRadius
     }
 }

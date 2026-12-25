@@ -1,19 +1,22 @@
 import QtQuick
 import QtQuick.Controls
 
-// Switch recipe: a rectangular track and a square thumb; off = thumb left on a control fill, on = thumb right on frost.
+// Switch recipe: a round track and a drop; off = left on a control fill, on = right on frost. The drop stretches
+// halfway across, the same in both directions.
 Switch {
     id: root
 
     hoverEnabled: true
     implicitHeight: Tones.controlHeight
     padding: Tones.space1
+    rightPadding: 0
+    spacing: 0
     indicator: Rectangle {
         implicitWidth: 40
         implicitHeight: 22
         x: root.leftPadding
         y: (root.height - height) / 2
-        radius: Tones.cornerRadius
+        radius: height / 2
         color: !root.enabled ? Tones.disabledSurface
             : root.checked ? (root.hovered ? Tones.accentHover : Tones.accent)
             : root.hovered ? Tones.hoverSurface : Tones.controlSurface
@@ -23,14 +26,15 @@ Switch {
         Behavior on color { ColorAnimation { duration: Tones.hoverDuration; easing.type: Tones.easing } }
 
         Rectangle {
-            width: 14
-            height: width
-            x: root.checked ? parent.width - width - Tones.space1 : Tones.space1
+            property real travel: root.checked ? 1 : 0
+            Behavior on travel { NumberAnimation { duration: Tones.overlayDuration; easing.type: Tones.flowEasing } }
+            width: 14 + 24 * travel * (1 - travel)
+            height: 14
+            x: Tones.space1 + travel * (parent.width - width - 2 * Tones.space1)
             anchors.verticalCenter: parent.verticalCenter
-            radius: Tones.cornerRadius
+            radius: height / 2
             color: !root.enabled ? Tones.textDisabled : root.checked ? Tones.textOnAccent : Tones.textSecondary
-            Behavior on x { NumberAnimation { duration: Tones.hoverDuration; easing.type: Tones.easing } }
         }
-        FocusRing { shown: root.visualFocus }
+        FocusRing { shown: root.visualFocus; corner: 11 }
     }
 }

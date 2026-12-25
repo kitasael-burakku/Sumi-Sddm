@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 /**
  * Sidebar row: 16 px icon, label, and a plain frost count of customised settings (hidden at zero).
- * Hover = hover fill; active = selected fill, primary text and a 2 px frost left edge; focus = its own outline.
+ * Hover = hover fill; active = primary text over the bead, which the sidebar draws and slides; focus = its own outline.
  */
 ItemDelegate {
     id: root
@@ -53,22 +53,17 @@ ItemDelegate {
             visible: root.pending
             implicitWidth: Tones.markerSize + 1
             implicitHeight: implicitWidth
-            radius: Tones.cornerRadius
+            radius: width / 2
             color: Tones.warning
         }
     }
     background: Rectangle {
         implicitHeight: Tones.navHeight
-        color: root.down ? Tones.pressedSurface
-            : root.highlighted ? Tones.selectedSurface
+        radius: Tones.controlRadius
+        color: root.highlighted ? Tones.transparent
+            : root.down ? Tones.pressedSurface
             : root.hovered ? Tones.hoverSurface : Tones.transparent
         Behavior on color { ColorAnimation { duration: Tones.hoverDuration; easing.type: Tones.easing } }
-        Rectangle {
-            visible: root.highlighted
-            width: Tones.indicatorWidth
-            height: parent.height
-            color: Tones.accent
-        }
         FocusRing { shown: root.visualFocus; inset: true }
     }
 }

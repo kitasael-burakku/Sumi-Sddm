@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// Text input recipe: square, control fill, visible control border; `invalid` gives the error border.
+// Text input recipe: a pill, control fill, visible control border; `invalid` gives the error border.
 TextField {
     id: root
 
@@ -25,7 +25,7 @@ TextField {
     background: Rectangle {
         implicitHeight: Tones.controlHeight
         implicitWidth: 120
-        radius: Tones.cornerRadius
+        radius: Tones.controlRadius
         color: !root.enabled ? Tones.disabledSurface
             : root.readOnly ? Tones.groupSurface
             : root.hovered && !root.activeFocus ? Tones.hoverSurface : Tones.controlSurface

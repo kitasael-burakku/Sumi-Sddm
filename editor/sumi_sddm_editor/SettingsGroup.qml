@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// A named section: its heading, then one square group surface with a passive border. Rows separate themselves.
+// A named section: its heading, then one round group surface with a passive border. Rows separate themselves.
 ColumnLayout {
     id: root
 
@@ -25,8 +25,8 @@ ColumnLayout {
         Layout.fillWidth: true
         background: Rectangle {
             color: Tones.groupSurface
-            radius: Tones.cornerRadius
-            border.color: Tones.borderDefault
+            radius: Tones.groupRadius
+            border.color: Tones.borderSubtle
             border.width: Tones.stroke
         }
         contentItem: ColumnLayout {

@@ -95,7 +95,7 @@ Item {
         color: Tones.transparent
         border.width: Tones.focusStroke
         border.color: Tones.accent
-        radius: Tones.cornerRadius
+        radius: Tones.groupRadius
     }
 
     // ---- controles -------------------------------------------------------------------------------------------------
@@ -111,7 +111,7 @@ Item {
 
     Component {
         id: segmentsC
-        // Un solo rectángulo: segmentos contiguos, borde exterior de 1 px y separadores; el activo, relleno escarcha.
+        // Una sola píldora con segmentos contiguos; el activo lo marca una gota escarcha que se desliza hasta él.
         Pane {
             id: segments
             objectName: "segments"
@@ -126,10 +126,24 @@ Item {
             }
             padding: Tones.stroke
             background: Rectangle {
-                radius: Tones.cornerRadius
+                radius: Tones.controlRadius
                 color: Tones.controlSurface
                 border.width: Tones.stroke
                 border.color: Tones.controlBorder
+                Item {
+                    anchors.fill: parent
+                    anchors.margins: Tones.stroke
+                    Bead {
+                        // hasta que el Repeater crea los segmentos no hay adónde ir
+                        readonly property Item target: segmentRepeater.count > 0
+                            ? segmentRepeater.itemAt(segments.values.indexOf(root.value)) : null
+                        visible: !!target
+                        key: root.value
+                        from: target ? target.x : 0
+                        to: target ? target.x + target.width : 0
+                        color: target && target.down ? Tones.accentPressed : Tones.accent
+                    }
+                }
             }
             contentItem: RowLayout {
                 spacing: 0
@@ -167,19 +181,14 @@ Item {
                             verticalAlignment: Text.AlignVCenter
                             color: segment.active ? Tones.textOnAccent
                                 : segment.hovered ? Tones.textPrimary : Tones.textSecondary
+                            Behavior on color { ColorAnimation { duration: Tones.flowDuration; easing.type: Tones.flowEasing } }
                         }
                         background: Rectangle {
-                            color: segment.active ? (segment.down ? Tones.accentPressed : Tones.accent)
+                            radius: Tones.controlRadius
+                            color: segment.active ? Tones.transparent
                                 : segment.down ? Tones.pressedSurface
                                 : segment.hovered ? Tones.hoverSurface : Tones.transparent
                             Behavior on color { ColorAnimation { duration: Tones.hoverDuration; easing.type: Tones.easing } }
-                            Rectangle {
-                                visible: segment.index > 0
-                                width: Tones.stroke
-                                height: parent.height
-                                x: -Tones.stroke
-                                color: Tones.controlBorder
-                            }
                             FocusRing { shown: segment.visualFocus; inset: true }
                         }
                         onClicked: if (root.value !== modelData) root.send(modelData)
@@ -310,10 +319,15 @@ Item {
                 implicitHeight: Tones.controlHeight
                 Accessible.name: "Choose " + root.label + " colour"
                 padding: (Tones.controlHeight - Math.max(Tones.swatchSize, Tones.controlHeight - 12)) / 2
+                leftPadding: padding
+                rightPadding: padding
+                topPadding: padding
+                bottomPadding: padding
                 // con alfa (#aarrggbb), un damero bajo la muestra deja ver la transparencia
                 contentItem: Item {
                     Grid {
                         anchors.fill: parent
+                        anchors.margins: 2          // sus esquinas, bajo las redondas de la muestra
                         visible: swatch.shown.a < 1
                         columns: 4
                         Repeater {
@@ -328,7 +342,7 @@ Item {
                     }
                     Rectangle {
                         anchors.fill: parent
-                        radius: Tones.cornerRadius
+                        radius: swatch.shown.a < 1 ? 6 : height / 2
                         color: swatch.shown
                         border.width: Tones.stroke
                         border.color: Tones.borderHover
@@ -428,12 +442,15 @@ Item {
                 margins: Tones.space2
                 padding: Tones.space2
                 focus: true
+                transformOrigin: Popup.Top
                 background: Rectangle {
+                    radius: Tones.controlRadius + Tones.space2
                     color: Tones.overlaySurface
                     border.width: Tones.stroke
                     border.color: Tones.controlBorder
                 }
-                enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Tones.overlayDuration } }
+                enter: Unfold {}
+                exit: Unfold { leaving: true }
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -469,7 +486,7 @@ Item {
                         model: !fontPopup.visible ? [] : fontButton.families.filter(f =>
                             fontList.q.length === 0 || (f.family === "" ? "bundled inter default" : f.family.toLowerCase())
                                 .indexOf(fontList.q) >= 0)
-                        ScrollBar.vertical: SquareScrollBar {}
+                        ScrollBar.vertical: RoundScrollBar {}
                         delegate: ItemDelegate {
                             id: fd
                             required property var modelData
@@ -480,16 +497,11 @@ Item {
                             rightPadding: Tones.space3
                             highlighted: fd.modelData.family === fontButton.family
                             background: Rectangle {
+                                radius: Tones.cornerRadius
                                 color: fd.down ? Tones.pressedSurface
                                     : fd.hovered || fd.activeFocus ? Tones.hoverSurface
                                     : fd.highlighted ? Tones.selectedSurface : Tones.transparent
-                                Rectangle {
-                                    visible: fd.highlighted
-                                    width: Tones.indicatorWidth
-                                    height: parent.height
-                                    color: Tones.accent
-                                }
-                                FocusRing { shown: fd.visualFocus; inset: true }
+                                FocusRing { shown: fd.visualFocus; inset: true; corner: Tones.cornerRadius }
                             }
                             Accessible.name: (fd.modelData.family || "Bundled Inter")
                                 + (fd.modelData.system ? "" : ", only in your home folder")

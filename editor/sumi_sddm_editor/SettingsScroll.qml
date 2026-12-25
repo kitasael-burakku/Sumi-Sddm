@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// Vertical scrolling only, with a square scroll bar; keeps the focused control in view while tabbing.
+// Vertical scrolling only, with a round scroll bar; keeps the focused control in view while tabbing.
 ScrollView {
     id: root
 
@@ -11,11 +11,12 @@ ScrollView {
     contentWidth: availableWidth
     clip: true
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-    ScrollBar.vertical: SquareScrollBar {
+    ScrollBar.vertical: RoundScrollBar {
         parent: root
         x: root.mirrored ? 0 : root.width - width
-        y: root.topPadding
-        height: root.availableHeight
+        // lejos de las esquinas, donde los bordes del líquido se unen
+        y: root.topPadding + Tones.space3
+        height: root.availableHeight - Tones.space3 * 2
         active: root.ScrollBar.horizontal.active
     }
 

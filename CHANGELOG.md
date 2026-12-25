@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Sumi Settings
+
+- New liquid look. The title bar, sidebar, footer and preview are one body whose edges melt into each other, controls are pills, and the mark of the current page or option is a drop that slides to it.
+- Whatever comes in goes out the same way: the preview, the sidebar, menus, messages and the window itself leave with their entrance in reverse. Before, most of them vanished at once.
+- With the optional `cava` installed, the edge of the liquid moves with the music that is playing. A button in the title bar turns it off. It listens to the audio output, never the microphone, and only runs while the window can be seen.
+- Reduced motion turns all of this off. With Qt's software renderer the edges are straight and still.
+
 ## 0.8.0
 
 ### Greeter

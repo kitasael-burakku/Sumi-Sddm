@@ -86,12 +86,13 @@ package_sumi-sddm-editor() {
   # La misma versión: los dos salen de este repositorio (el editor habla con la CLI por el contrato api 1).
   # sumi-sddm: la CLI, que se lanza como proceso (namcap no lo ve); shiboken6: backend.py lo importa.
   depends=("sumi-sddm=${pkgver}-${pkgrel}" 'python' 'pyside6' 'shiboken6' 'qt6-declarative' 'hicolor-icon-theme')
-  optdepends=('qt6-svg: window icon outside the desktop launcher')
+  optdepends=('qt6-svg: window icon outside the desktop launcher'
+              'cava: move with the music that is playing')
   local src f
   src="$(_src)"
   install -Dm0755 "$src/editor/sumi-sddm-editor" "$pkgdir/usr/lib/sumi-sddm/editor/sumi-sddm-editor"
   for f in "$src"/editor/sumi_sddm_editor/*.py "$src"/editor/sumi_sddm_editor/*.qml \
-           "$src"/editor/sumi_sddm_editor/qmldir; do
+           "$src"/editor/sumi_sddm_editor/*.qsb "$src"/editor/sumi_sddm_editor/qmldir; do
     install -Dm0644 "$f" "$pkgdir/usr/lib/sumi-sddm/editor/sumi_sddm_editor/${f##*/}"
   done
   install -Dm0755 "$src/packaging/arch/sumi-sddm-editor.sh" "$pkgdir/usr/bin/sumi-sddm-editor"

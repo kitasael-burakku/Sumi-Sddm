@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// Slider recipe: 4 px track (control border → frost), 14 px square frost thumb, 32 px tall hit area.
+// Slider recipe: 4 px track (control border → frost), 16 px round frost thumb, 32 px tall hit area.
 Slider {
     id: root
 
@@ -15,12 +15,12 @@ Slider {
         y: (root.height - height) / 2
         width: root.availableWidth
         height: Tones.sliderTrack
-        radius: Tones.cornerRadius
+        radius: height / 2
         color: root.enabled ? Tones.controlBorder : Tones.borderSubtle
         Rectangle {
             width: root.visualPosition * parent.width
             height: parent.height
-            radius: Tones.cornerRadius
+            radius: height / 2
             color: root.enabled ? Tones.accent : Tones.textDisabled
         }
     }
@@ -29,12 +29,12 @@ Slider {
         y: (root.height - height) / 2
         width: Tones.sliderThumb
         height: width
-        radius: Tones.cornerRadius
+        radius: width / 2
         color: !root.enabled ? Tones.textDisabled
             : root.pressed ? Tones.accentPressed : root.hovered ? Tones.accentHover : Tones.accent
         border.width: Tones.stroke
         border.color: Tones.separation
         Behavior on color { ColorAnimation { duration: Tones.hoverDuration; easing.type: Tones.easing } }
-        FocusRing { shown: root.visualFocus }
+        FocusRing { shown: root.visualFocus; corner: Tones.sliderThumb / 2 }
     }
 }

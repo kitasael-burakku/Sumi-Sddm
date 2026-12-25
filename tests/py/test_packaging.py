@@ -212,7 +212,7 @@ class PackageContentTest(unittest.TestCase):
     def test_optional_dependencies_stay_out_of_required_dependencies(self):
         for metadata, optional in ((self.package_metadata, {"accountsservice", "qt6-imageformats",
                                     "qt6-virtualkeyboard", "sumi-sddm-editor"}),
-                                   (self.editor_metadata, {"qt6-svg"})):
+                                   (self.editor_metadata, {"qt6-svg", "cava"})):
             self.assertEqual({item.split(":", 1)[0] for item in metadata["optdepends"]}, optional)
             self.assertTrue(optional.isdisjoint(metadata["depends"]))
             self.assertTrue({"sumi-shell", "quickshell"}.isdisjoint(metadata["depends"]))
@@ -236,7 +236,7 @@ class PackageContentTest(unittest.TestCase):
     def test_editor_files(self):
         lib = self.editor_pkg / "usr/lib/sumi-sddm/editor"
         src = ROOT / "editor" / "sumi_sddm_editor"
-        want = sorted(f.name for f in src.iterdir() if f.suffix in (".py", ".qml") or f.name == "qmldir")
+        want = sorted(f.name for f in src.iterdir() if f.suffix in (".py", ".qml", ".qsb") or f.name == "qmldir")
         self.assertEqual(sorted(f.name for f in (lib / "sumi_sddm_editor").iterdir()), want)
         self.assertTrue(os.access(lib / "sumi-sddm-editor", os.X_OK))
         bin_ = self.editor_pkg / "usr/bin/sumi-sddm-editor"

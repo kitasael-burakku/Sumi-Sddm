@@ -1,7 +1,7 @@
 import QtQuick
 
 /**
- * The square surface behind every button, selector and segment.
+ * The pill behind every button and selector.
  *
  *   secondary (default)   control fill, visible control border
  *   primary               frost fill, dark text (one dominant action per context)
@@ -23,7 +23,7 @@ Rectangle {
     property bool focused: false
 
     implicitHeight: Tones.controlHeight
-    radius: Tones.cornerRadius
+    radius: Tones.controlRadius
     color: !enabled ? (quiet ? Tones.transparent : Tones.disabledSurface)
         : primary ? (pressed ? Tones.accentPressed : hovered ? Tones.accentHover : Tones.accent)
         : destructive ? (armed || pressed || hovered ? Tones.errorSurface : Tones.transparent)

@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Shapes
 
-// Square checkbox recipe: 18 × 18, visible control border, frost fill with a dark check when checked.
+// Checkbox recipe: 18 × 18, round corners, visible control border, frost fill with a dark check when checked.
 CheckBox {
     id: root
 
@@ -17,7 +17,7 @@ CheckBox {
         implicitHeight: Tones.checkSize
         x: root.leftPadding
         y: (root.height - height) / 2
-        radius: Tones.cornerRadius
+        radius: Tones.checkSize / 3
         color: !root.enabled ? Tones.disabledSurface
             : root.checked ? (root.down ? Tones.accentPressed : root.hovered ? Tones.accentHover : Tones.accent)
             : root.hovered ? Tones.hoverSurface : Tones.controlSurface
@@ -34,14 +34,14 @@ CheckBox {
                 strokeColor: root.enabled ? Tones.textOnAccent : Tones.textDisabled
                 strokeWidth: 2
                 fillColor: Tones.transparent
-                capStyle: ShapePath.SquareCap
-                joinStyle: ShapePath.MiterJoin
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
                 startX: 4; startY: 9.5
                 PathLine { x: 7.5; y: 13 }
                 PathLine { x: 14; y: 5.5 }
             }
         }
-        FocusRing { shown: root.visualFocus }
+        FocusRing { shown: root.visualFocus; corner: Tones.checkSize / 3 }
     }
     contentItem: Label {
         leftPadding: root.indicator.width + root.spacing

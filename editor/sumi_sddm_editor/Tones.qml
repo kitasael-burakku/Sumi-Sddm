@@ -3,9 +3,11 @@ pragma Singleton
 import QtQuick
 
 /**
- * Black Frost: the single source of the editor's look (colours, spacing, geometry, type, motion).
+ * Liquid Frost: the single source of the editor's look (colours, spacing, geometry, type, motion).
  *
- * Neutral surfaces, frost blue only for interaction and emphasis, square geometry. It follows the desktop's light or
+ * Neutral surfaces, frost blue only for interaction and emphasis. The window's frame is one liquid body
+ * (LiquidSurface.qml) and controls are drops: pills and round corners. Whatever comes in goes out the same way, in the
+ * same time (see "motion"). It follows the desktop's light or
  * dark mode (the application palette that KDE, GNOME or qt6ct set): dark = near-black surfaces with frost accents, as
  * specified; light = near-white surfaces with the same blue, darkened so it keeps its contrast on white. The login
  * screen being edited (the preview) has its own colours and is never restyled to match either.
@@ -34,9 +36,12 @@ QtObject {
     readonly property color controlSurface: dark ? slate : "#F7F9FC"
     readonly property color hoverSurface: dark ? "#222A37" : "#E7EDF5"
     readonly property color pressedSurface: dark ? "#2C3748" : "#D9E2EE"
-    readonly property color selectedSurface: dark ? "#23364E" : "#DDE8F7"
+    readonly property color selectedSurface: dark ? "#23364E" : "#CDDEF7"
     readonly property color overlaySurface: dark ? "#151922" : "#FFFFFF"
     readonly property color disabledSurface: dark ? graphite : "#EEF1F5"
+    /** The liquid body: title bar, sidebar, footer and preview are one surface, a step off the background. */
+    readonly property color liquid: dark ? "#171C26" : "#E6ECF4"
+    readonly property color liquidRim: dark ? "#2B3443" : "#CCD5E1"
     /** Bands around the greeter render: black in both modes, like the screen it stands for. */
     readonly property color previewLetterbox: "#000000"
     /** Checkerboard behind a colour swatch with alpha (only where the setting accepts #aarrggbb). */
@@ -88,7 +93,17 @@ QtObject {
     readonly property int space12: 48
 
     // ---- geometry --------------------------------------------------------------------------------------------------
-    readonly property int cornerRadius: 0
+    /** Small surfaces inside others: list rows, wells. */
+    readonly property int cornerRadius: 10
+    /** Buttons, fields, selectors and the bead: pills. */
+    readonly property int controlRadius: Math.round(controlHeight / 2)
+    readonly property int groupRadius: 20
+    readonly property int overlayRadius: cornerRadius + space1
+    /** Reach of the weld between two edges of the liquid body, and how far music lifts its upper edge. */
+    readonly property int liquidSmoothing: 44
+    readonly property int waveDepth: 26
+    /** How far an edge bulges at the middle of its travel. */
+    readonly property int swell: 36
     readonly property int stroke: 1
     readonly property int focusStroke: 2
     /** Gap between a control and its focus ring, so a frost-filled control keeps a dark separation. */
@@ -97,10 +112,9 @@ QtObject {
     readonly property int checkSize: 18
     readonly property int swatchSize: 24
     readonly property int sliderTrack: 4
-    readonly property int sliderThumb: 14
+    readonly property int sliderThumb: 16
     readonly property int sliderHitHeight: 32
-    readonly property int indicatorWidth: 2
-    readonly property int markerSize: 6
+        readonly property int markerSize: 6
 
     // ---- typography ------------------------------------------------------------------------------------------------
     /** Inter when present, else Noto Sans, else the desktop's font. Preferences, not dependencies. */
@@ -153,9 +167,13 @@ QtObject {
     }
     readonly property bool motion: !reduceMotion && !systemReducesMotion
     readonly property int hoverDuration: motion ? 100 : 0
-    readonly property int overlayDuration: motion ? 140 : 0
+    readonly property int overlayDuration: motion ? 200 : 0
+    /** Panels, the bead and the window itself. */
+    readonly property int flowDuration: motion ? 340 : 0
     readonly property int previewDuration: motion ? 150 : 0
     /** Kept for callers and tests that only ask whether motion is on. */
     readonly property int duration: previewDuration
     readonly property int easing: Easing.OutCubic
+    /** For whatever enters and leaves: it reads the same backwards, so leaving is entering in reverse. */
+    readonly property int flowEasing: Easing.InOutCubic
 }

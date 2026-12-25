@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -416,6 +417,70 @@ class EditorUiFakeTest(WindowCase):
         self.assertEqual(self.item("message").property("text"), "Another sumi-sddm operation is running; try again")
         self.assertTrue(self.control("blur", "off").property("checked"), "vuelve a lo guardado")
 
+    # ---- lo que entra sale igual -------------------------------------------------------------------------------------
+    def travel(self, name: str, act) -> list[tuple[float, float]]:
+        """Recorrido de una propiedad de la ventana: (fracción del tiempo, valor) desde que empieza a moverse."""
+        first = self.win.property(name)
+        act()
+        self.assertTrue(wait(lambda: self.win.property(name) != first, 2), name)
+        start, out = time.monotonic(), []
+        while time.monotonic() - start < 0.45:
+            out.append((time.monotonic() - start, self.win.property(name)))
+            spin(0.004)
+        return out
+
+    def test_panels_leave_the_way_they_came(self):
+        self.loaded()
+        self.assertTrue(wait(lambda: self.win.property("previewFlow") == 1, 2))
+        for name, button, rest in (("previewFlow", "togglePreview", 1), ("previewSpread", "expandPreview", 0)):
+            first = self.travel(name, lambda: self.click(self.item(button)))
+            back = self.travel(name, lambda: self.click(self.item(button)))
+            self.assertEqual((first[-1][1], back[-1][1]), (1 - rest, rest), name)
+            for moment in (0.08, 0.17, 0.26):
+                a, b = (min(path, key=lambda p: abs(p[0] - moment))[1] for path in (first, back))
+                self.assertAlmostEqual(a, 1 - b, delta=0.2, msg=f"{name} a los {moment} s")
+
+    def test_menus_have_an_exit_like_their_entrance(self):
+        for name in ("ChoiceBox.qml", "Field.qml"):
+            text = (MAIN.parent / name).read_text()
+            self.assertIn("enter: Unfold {}\n", text, name)
+            self.assertIn("exit: Unfold { leaving: true }\n", text, name)
+
+    def test_message_drains_with_its_text(self):
+        self.loaded()
+        message = self.item("message")
+        self.b.inform("Hello")
+        self.assertTrue(wait(lambda: message.property("reveal") == 1, 2))
+        self.click(self.item("dismiss"))
+        self.assertEqual(message.property("text"), "")
+        self.assertTrue(message.isVisible())
+        self.assertIn("Hello", self.texts(message), "mientras se va, aún se lee")
+        self.assertTrue(wait(lambda: not message.isVisible(), 2))
+
+    def test_window_opens_and_closes_under_the_liquid(self):
+        self.loaded()
+        self.assertTrue(wait(lambda: self.win.property("flood") == 0, 2))
+        self.win.close()
+        self.assertTrue(self.win.isVisible())
+        self.assertTrue(wait(lambda: not self.win.isVisible(), 2))
+        self.assertGreater(self.win.property("flood"), 0.95)
+        self.win = None
+
+    def test_reduced_motion_closes_at_once(self):
+        self.loaded()
+        self.win.setProperty("reduceMotion", True)
+        spin(0.05)
+        self.win.close()
+        self.assertFalse(self.win.isVisible())
+        self.win = None
+
+    def test_closing_twice_does_not_wait(self):
+        self.loaded()
+        self.win.close()
+        self.win.close()
+        self.assertFalse(self.win.isVisible())
+        self.win = None
+
     # ---- fase 3: vista previa, fuentes, avatar, fondo ---------------------------------------------------------------
     def log(self, *prefix: str) -> list[list[str]]:
         p = self.dir / "log.jsonl"
@@ -465,8 +530,8 @@ class EditorUiFakeTest(WindowCase):
         self.loaded()
         n = len(self.log("preview"))
         self.click(self.item("togglePreview"))
-        self.assertFalse(self.item("preview").isVisible())
         self.assertFalse(self.b.previewEnabled)
+        self.assertTrue(wait(lambda: not self.item("preview").isVisible(), 2), "se va deslizándose, como entra")
         self.type_in(self.control("accentColor", "hex"), "#00ff00")
         self.idle()
         spin(0.15)
@@ -487,15 +552,14 @@ class EditorUiFakeTest(WindowCase):
 
         self.click(self.item("expandPreview"))
         self.assertTrue(preview.property("expanded"))
-        self.assertFalse(self.item("scroll").isVisible())
+        self.assertTrue(wait(lambda: not self.item("scroll").isVisible(), 2))
         self.idle()
         self.assertEqual(len(self.log("preview")), count)
         self.assertEqual(shot.property("source"), source)
         self.click(self.item("expandPreview"))
 
         self.win.resize(360, 420)
-        spin(0.1)
-        self.assertFalse(preview.isVisible())
+        self.assertTrue(wait(lambda: not preview.isVisible(), 2))
         self.assertFalse(self.b.previewEnabled)
         self.click(self.item("togglePreview"))
         self.idle()
@@ -1038,20 +1102,20 @@ QtObject {
     TEXT_PAIRS = [(fg, bg) for fg in ("textPrimary", "textSecondary", "textMuted", "accent", "error", "warning",
                                       "success", "info")
                   for bg in ("appBackground", "chromeBackground", "sidebarBackground", "previewBackground",
-                             "groupSurface", "controlSurface", "hoverSurface", "selectedSurface", "overlaySurface")
+                             "liquid", "groupSurface", "controlSurface", "hoverSurface", "selectedSurface", "overlaySurface")
                   # lo seleccionado pasa su texto a primario o escarcha: el atenuado nunca va sobre esa superficie
                   if (fg, bg) != ("textMuted", "selectedSurface")] + [
         ("textOnAccent", "accent"), ("textOnAccent", "accentHover"), ("textOnAccent", "accentPressed"),
         ("error", "errorSurface"), ("warning", "warningSurface"), ("success", "successSurface"),
         ("info", "infoSurface")]
     BOUNDARY_PAIRS = [("controlBorder", bg) for bg in ("groupSurface", "controlSurface", "appBackground",
-                                                       "overlaySurface", "previewBackground")] + [
+                                                       "overlaySurface", "previewBackground", "liquid")] + [
         ("borderHover", "hoverSurface"), ("focusRing", "groupSurface"), ("focusRing", "selectedSurface"),
         ("accent", "controlSurface"), ("accent", "selectedSurface"), ("modified", "groupSurface")]
 
     def test_light_and_dark(self):
         # Lo que hacen KDE, GNOME (su tema de plataforma) o qt6ct: dar a la aplicación una paleta clara u oscura,
-        # también con la ventana abierta (quien cambia el modo del escritorio con el editor en marcha). Black Frost
+        # también con la ventana abierta (quien cambia el modo del escritorio con el editor en marcha). Liquid Frost
         # la sigue (variante oscura o clara) y en las dos cumple los contrastes. Offscreen no tiene tema: se fija.
         from PySide6.QtGui import QPalette
         self.open(program=str(CLI))
@@ -1074,18 +1138,32 @@ QtObject {
         finally:
             QGuiApplication.setPalette(QPalette())
 
-    def test_square_geometry(self):
-        """Radio 0 en todo lo del editor; sólo el avatar (contenido circular) es redondo."""
+    def test_liquid_geometry(self):
+        """Ninguna superficie con contorno hace esquina (en el código) ni inventa un radio mayor que los de Tones."""
+        square = []
+        for path in sorted(MAIN.parent.glob("*.qml")):
+            blocks: list[tuple[str, list[str]]] = []
+            for number, line in enumerate(path.read_text().splitlines(), 1):
+                code = line.split("//")[0].strip()
+                if code.endswith("{"):
+                    blocks.append((f"{path.name}:{number} {code}", []))
+                elif code.startswith("}") and blocks:
+                    head, own = blocks.pop()
+                    if "Rectangle {" in head and any(l.startswith("border.width") for l in own) \
+                            and not any(l.startswith("radius:") for l in own):
+                        square.append(head)
+                elif blocks:
+                    blocks[-1][1].append(code)
+        self.assertEqual(square, [])
+
         self.open(program=str(CLI))
         self.ready()
-        self.assertEqual(self.win.property("tones").property("cornerRadius"), 0)
-        round_items = []
-        for page in self.pages():
-            for it in self.items():
-                r = it.property("radius")
-                if it.isVisible() and isinstance(r, (int, float)) and r > 0 and it.objectName() != "avatarFrame":
-                    round_items.append(f"{page}: {it.objectName() or it.metaObject().className()} r={r}")
-        self.assertEqual(round_items, [])
+        largest = max(self.tones("groupRadius", "overlayRadius", "controlRadius").values()) + 3     # el anillo de foco
+        big = [f"{page}: {it.objectName() or it.metaObject().className()}" for page in self.pages()
+               for it in self.items() if it.isVisible() and it.objectName() != "avatarFrame"
+               and isinstance(it.property("radius"), (int, float)) and it.property("radius") > largest]
+        self.assertEqual(big, [])
+
 
 if __name__ == "__main__":
     unittest.main()

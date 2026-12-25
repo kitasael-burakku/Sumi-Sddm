@@ -8,6 +8,8 @@ ApplicationWindow {
     id: win
 
     required property var backend
+    /** AudioFeed (audio.py), or null: without it the liquid edge stays still. */
+    property var music: null
     property bool reduceMotion: false
     property string selectedGroup: ""
     property string page: "settings"
@@ -23,6 +25,33 @@ ApplicationWindow {
     readonly property bool dockPreview: showSidebar
         && width - Tones.sidebarWidth - previewWidth >= Tones.contentMinWidth + Tones.contentPadding * 2
     readonly property bool previewVisible: showPreview && (dockPreview || previewExpanded)
+
+    // ---- lo que entra y sale -------------------------------------------------------------------------------------
+    // Cada panel es un avance de 0 a 1 con la misma duración y una curva simétrica: salir es entrar al revés. De esos
+    // avances salen los bordes del líquido, la posición de los paneles y el hueco del contenido.
+    /** 1 = the liquid covers the whole window (before it opens, after it closes). */
+    property real flood: Tones.motion ? 1 : 0
+    property bool leaving: false
+    property bool left: false
+    property real sidebarFlow: backend.ready && showSidebar ? 1 : 0
+    property real previewFlow: backend.ready && previewVisible ? 1 : 0
+    /** 0 = docked beside the settings, 1 = over all of them. */
+    property real previewSpread: 0
+    Behavior on flood { enabled: Tones.motion; NumberAnimation { duration: Tones.flowDuration; easing.type: Tones.flowEasing } }
+    Behavior on sidebarFlow { enabled: Tones.motion; NumberAnimation { duration: Tones.flowDuration; easing.type: Tones.flowEasing } }
+    Behavior on previewFlow { enabled: Tones.motion; NumberAnimation { duration: Tones.flowDuration; easing.type: Tones.flowEasing } }
+    Behavior on previewSpread {
+        enabled: Tones.motion && win.previewFlow > 0
+        NumberAnimation { duration: Tones.flowDuration; easing.type: Tones.flowEasing }
+    }
+    readonly property real sidebarEdge: Tones.sidebarWidth * sidebarFlow
+    /** Al ocultarse conserva la anchura que tenía: se va por donde vino. */
+    function spreadPreview() { if (previewVisible) previewSpread = previewExpanded ? 1 : 0; }
+    onPreviewVisibleChanged: Qt.callLater(spreadPreview)
+    onPreviewExpandedChanged: Qt.callLater(spreadPreview)
+    /** An edge bulges most halfway through its travel, whichever way it goes. */
+    function swell(progress) { return 4 * progress * (1 - progress) * Tones.swell; }
+
     readonly property var sys: backend.system
     readonly property bool needsApply: !!(sys && sys.installed === true && sys.inSync === false)
     readonly property string group: selectedGroup || (backend.groups[0] || {}).id || ""
@@ -130,6 +159,21 @@ ApplicationWindow {
         const next = links[links.indexOf(item) + offset];
         if (next) next.forceActiveFocus(Qt.TabFocusReason);
     }
+    /** Lleva la gota de la barra lateral hasta la página actual (ninguna, mientras se busca). */
+    function placeBead() {
+        let link = win.page === "system" ? sysItem : null;
+        for (let i = 0; i < navSectionsRepeater.count && !link; ++i) {
+            const list = navSectionsRepeater.itemAt(i)?.links;
+            for (let j = 0; list && j < list.count && !link; ++j)
+                if (list.itemAt(j)?.highlighted) link = list.itemAt(j);
+        }
+        navBead.shown = !!link;
+        if (!link) return;
+        const y = link.mapToItem(sidebarLinks, 0, 0).y;
+        navBead.from = y;
+        navBead.to = y + link.height;
+        navBead.key = link.objectName;
+    }
     function resetScroll() {
         if (settingsScroll.viewport) settingsScroll.viewport.contentY = settingsScroll.viewport.originY;
     }
@@ -137,12 +181,15 @@ ApplicationWindow {
         if (win.closeWhenIdle && !win.backend.busy && win.backend.systemBusy.length === 0) win.close();
     }
 
-    onGroupChanged: resetScroll()
-    onQueryChanged: resetScroll()
+    onGroupChanged: { resetScroll(); Qt.callLater(placeBead); }
+    onQueryChanged: { resetScroll(); Qt.callLater(placeBead); }
+    onPageChanged: Qt.callLater(placeBead)
+    onNavSectionsChanged: Qt.callLater(placeBead)
     onActiveChanged: if (active) backend.recheck()
     onReduceMotionChanged: Tones.reduceMotion = reduceMotion
     Component.onCompleted: {
         Tones.reduceMotion = win.reduceMotion;
+        spreadPreview();
         const w = Math.round(Screen.width * Screen.devicePixelRatio);
         const h = Math.round(Screen.height * Screen.devicePixelRatio);
         if (w >= 100 && h >= 100) {
@@ -160,7 +207,34 @@ ApplicationWindow {
             close.accepted = false;
             win.closeWhenIdle = true;
             win.backend.flushNow();
+        } else if (Tones.motion && !win.leaving && !win.left) {
+            // el líquido vuelve a cubrirla, como al abrir; pedirlo otra vez la cierra ya
+            close.accepted = false;
+            win.leaving = true;
+            win.flood = 1;
+            leave.start();
         }
+    }
+    // Por reloj, no al acabar la animación: con la ventana oculta podría no avanzar y no cerrarse nunca.
+    Timer {
+        id: leave
+        interval: Tones.flowDuration + 20
+        onTriggered: { win.left = true; win.close(); }
+    }
+    // Se abre con el primer fotograma ya en pantalla (antes, la carga se comería el movimiento).
+    Connections {
+        id: firstFrame
+        target: win
+        function onAfterAnimating() {
+            firstFrame.enabled = false;
+            Qt.callLater(() => { if (!win.leaving) win.flood = 0; });
+        }
+    }
+    Binding {
+        target: win.music
+        when: !!win.music
+        property: "wanted"
+        value: Tones.motion && liquid.fluid
     }
     Connections {
         target: win.backend
@@ -181,21 +255,15 @@ ApplicationWindow {
         bottomPadding: 0
         leftPadding: Tones.space4
         rightPadding: Tones.space3
-        background: Rectangle {
-            color: Tones.chromeBackground
-            Rectangle {
-                anchors.bottom: parent.bottom
-                width: parent.width
-                height: Tones.stroke
-                color: Tones.borderSubtle
-            }
-        }
+        z: 3
+        opacity: 1 - win.flood
+        background: null          // la dibuja LiquidSurface
         contentItem: RowLayout {
             spacing: Tones.space3
             Rectangle {
                 implicitWidth: 28
                 implicitHeight: 28
-                radius: Tones.cornerRadius
+                radius: width / 2
                 color: Tones.transparent
                 border.width: Tones.stroke
                 border.color: Tones.borderDefault
@@ -220,6 +288,20 @@ ApplicationWindow {
                 onClicked: win.backend.systemApply()
             }
             ActionButton {
+                objectName: "reactToMusic"
+                visible: win.backend.ready && !!win.music && win.music.available && win.music.wanted && win.width >= 520
+                glyph: "music"
+                flat: true
+                checked: !!win.music && win.music.enabled
+                Accessible.name: "Move with the music that is playing"
+                Accessible.checkable: true
+                Accessible.checked: checked
+                ToolTip.visible: hovered || visualFocus
+                ToolTip.text: checked ? "Moving with the music" : "Move with the music"
+                ToolTip.delay: 400
+                onClicked: win.music.enabled = !win.music.enabled
+            }
+            ActionButton {
                 objectName: "togglePreview"
                 visible: win.backend.ready
                 text: win.showSidebar ? (win.previewVisible ? "Hide preview" : "Show preview")
@@ -235,6 +317,25 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    LiquidSurface {
+        id: liquid
+        objectName: "liquid"
+        z: 1
+        y: -win.header.height
+        width: parent.width
+        height: win.height
+        // un píxel fuera de la ventana cuando un borde no está: así no se ve su contorno
+        topEdge: win.header.height + (height + Tones.liquidSmoothing - win.header.height) * win.flood
+        leftEdge: win.sidebarEdge - 2 * (1 - win.sidebarFlow)
+        bottomEdge: win.header.height + parent.height + (win.footer.visible ? 0 : 2)
+        rightEdge: preview.x + 2 * (1 - win.previewFlow)
+        swells: Qt.vector4d(win.swell(win.flood) * 2, win.swell(win.sidebarFlow), 0,
+                            win.swell(win.previewFlow) + win.swell(win.previewSpread))
+        // en una ventana estrecha, la búsqueda está justo debajo
+        depth: win.showSidebar ? Tones.waveDepth : Tones.contentPaddingCompact - Tones.space1
+        levels: win.music ? win.music.levels : []
     }
 
     ColumnLayout {
@@ -317,234 +418,236 @@ ApplicationWindow {
         }
     }
 
-    RowLayout {
+    // En el orden de Tab: barra lateral, ajustes, vista previa. El líquido va por encima de los ajustes y por debajo
+    // de los otros dos.
+    Pane {
+        visible: win.sidebarFlow > 0.001
+        z: 2
+        x: win.sidebarEdge - width
+        width: Tones.sidebarWidth
+        height: parent.height
+        opacity: 1 - win.flood
+        padding: Tones.space3
+        topPadding: Tones.space4
+        background: null
+        contentItem: ColumnLayout {
+            spacing: Tones.space4
+            Item {
+                id: sidebarSearch
+                Layout.fillWidth: true
+                Layout.preferredHeight: search.implicitHeight
+            }
+            SettingsScroll {
+                id: sidebarView
+                objectName: "groups"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+
+                Pane {
+                    id: sidebarLinks
+                    width: sidebarView.availableWidth
+                    padding: 0
+                    onHeightChanged: Qt.callLater(win.placeBead)
+                    background: Item {
+                        Bead {
+                            id: navBead
+                            objectName: "navBead"
+                            property bool shown: false
+                            vertical: true
+                            color: Tones.selectedSurface
+                            opacity: shown ? 1 : 0
+                            Behavior on opacity { NumberAnimation { duration: Tones.flowDuration; easing.type: Tones.flowEasing } }
+                        }
+                    }
+                    contentItem: ColumnLayout {
+                        spacing: 0
+                        Repeater {
+                            id: navSectionsRepeater
+                            model: win.navSections
+                            delegate: ColumnLayout {
+                                id: navSection
+                                required property var modelData
+                                required property int index
+                                readonly property alias links: navLinks
+                                visible: modelData.groups.length > 0
+                                Layout.fillWidth: true
+                                Layout.topMargin: index > 0 ? Tones.space4 : 0
+                                spacing: 0
+                                NavOverline { text: navSection.modelData.title }
+                                Repeater {
+                                    id: navLinks
+                                    model: navSection.modelData.groups
+                                    delegate: NavigationItem {
+                                        id: link
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        objectName: "group-" + modelData.id
+                                        glyph: modelData.id
+                                        text: modelData.label
+                                        customised: win.customByGroup[modelData.id] || 0
+                                        highlighted: !win.searching && win.page === "settings"
+                                            && modelData.id === win.group
+                                        onClicked: win.openPage(modelData.id)
+                                        Keys.onUpPressed: win.focusNavigation(link, -1)
+                                        Keys.onDownPressed: win.focusNavigation(link, 1)
+                                        Keys.onReturnPressed: clicked()
+                                    }
+                                }
+                            }
+                        }
+                        NavOverline { text: "System"; Layout.topMargin: Tones.space4 }
+                        NavigationItem {
+                            id: sysItem
+                            objectName: "page-system"
+                            Layout.fillWidth: true
+                            text: "Login screen"
+                            glyph: "system"
+                            highlighted: win.page === "system"
+                            pending: win.needsApply
+                            onClicked: win.openPage("system")
+                            Keys.onUpPressed: win.focusNavigation(sysItem, -1)
+                            Keys.onReturnPressed: clicked()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ColumnLayout {
         objectName: "form"
-        visible: win.backend.ready
-        anchors.fill: parent
+        // debajo de la vista previa expandida, hasta que ésta lo cubre del todo
+        visible: win.backend.ready && win.previewFlow * win.previewSpread < 0.999
+        x: win.sidebarEdge
+        width: parent.width - x - (win.dockPreview ? win.previewWidth * win.previewFlow : 0)
+        height: parent.height
         spacing: 0
 
-        Pane {
-            visible: win.showSidebar
-            Layout.fillHeight: true
-            Layout.preferredWidth: Tones.sidebarWidth
-            Layout.minimumWidth: Tones.sidebarWidth
-            Layout.maximumWidth: Tones.sidebarWidth
-            padding: Tones.space3
-            topPadding: Tones.space4
-            rightPadding: Tones.space3 + Tones.stroke
-            background: Rectangle {
-                color: Tones.sidebarBackground
-                Rectangle {
-                    anchors.right: parent.right
-                    width: Tones.stroke
-                    height: parent.height
-                    color: Tones.borderSubtle
-                }
+        RowLayout {
+            visible: !win.showSidebar
+            spacing: Tones.space2
+            Layout.fillWidth: true
+            Layout.margins: Tones.contentPaddingCompact
+            Layout.bottomMargin: 0
+            ChoiceBox {
+                objectName: "sectionPicker"
+                Layout.preferredWidth: Math.min(168, Math.max(120, implicitWidth))
+                model: win.compactChoices
+                textRole: "label"
+                valueRole: "id"
+                currentIndex: win.compactChoices.findIndex(entry =>
+                    entry.id === (win.page === "system" ? "system" : win.group))
+                Accessible.name: "Settings section"
+                onActivated: win.openPage(currentValue)
             }
-            contentItem: ColumnLayout {
-                spacing: Tones.space4
-                Item {
-                    id: sidebarSearch
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: search.implicitHeight
-                }
-                SettingsScroll {
-                    id: sidebarView
-                    objectName: "groups"
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-
-                    Pane {
-                        id: sidebarLinks
-                        width: sidebarView.availableWidth
-                        padding: 0
-                        background: null
-                        contentItem: ColumnLayout {
-                            spacing: 0
-                            Repeater {
-                                id: navSectionsRepeater
-                                model: win.navSections
-                                delegate: ColumnLayout {
-                                    id: navSection
-                                    required property var modelData
-                                    required property int index
-                                    readonly property alias links: navLinks
-                                    visible: modelData.groups.length > 0
-                                    Layout.fillWidth: true
-                                    Layout.topMargin: index > 0 ? Tones.space4 : 0
-                                    spacing: 0
-                                    NavOverline { text: navSection.modelData.title }
-                                    Repeater {
-                                        id: navLinks
-                                        model: navSection.modelData.groups
-                                        delegate: NavigationItem {
-                                            id: link
-                                            required property var modelData
-                                            Layout.fillWidth: true
-                                            objectName: "group-" + modelData.id
-                                            glyph: modelData.id
-                                            text: modelData.label
-                                            customised: win.customByGroup[modelData.id] || 0
-                                            highlighted: !win.searching && win.page === "settings"
-                                                && modelData.id === win.group
-                                            onClicked: win.openPage(modelData.id)
-                                            Keys.onUpPressed: win.focusNavigation(link, -1)
-                                            Keys.onDownPressed: win.focusNavigation(link, 1)
-                                            Keys.onReturnPressed: clicked()
-                                        }
-                                    }
-                                }
-                            }
-                            NavOverline { text: "System"; Layout.topMargin: Tones.space4 }
-                            NavigationItem {
-                                id: sysItem
-                                objectName: "page-system"
-                                Layout.fillWidth: true
-                                text: "Login screen"
-                                glyph: "system"
-                                highlighted: win.page === "system"
-                                pending: win.needsApply
-                                onClicked: win.openPage("system")
-                                Keys.onUpPressed: win.focusNavigation(sysItem, -1)
-                                Keys.onReturnPressed: clicked()
-                            }
-                        }
-                    }
-                }
+            Item {
+                id: narrowSearch
+                Layout.fillWidth: true
+                Layout.preferredHeight: search.implicitHeight
             }
         }
 
-        ColumnLayout {
-            visible: !win.previewExpanded
+        Loader {
+            objectName: "systemPage"
+            active: win.page === "system"
+            visible: active
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.minimumWidth: 0
-            spacing: 0
+            sourceComponent: SystemPanel { backend: win.backend }
+        }
 
-            RowLayout {
-                visible: !win.showSidebar
-                spacing: Tones.space2
-                Layout.fillWidth: true
-                Layout.margins: Tones.contentPaddingCompact
-                Layout.bottomMargin: 0
-                ChoiceBox {
-                    objectName: "sectionPicker"
-                    Layout.preferredWidth: Math.min(168, Math.max(120, implicitWidth))
-                    model: win.compactChoices
-                    textRole: "label"
-                    valueRole: "id"
-                    currentIndex: win.compactChoices.findIndex(entry =>
-                        entry.id === (win.page === "system" ? "system" : win.group))
-                    Accessible.name: "Settings section"
-                    onActivated: win.openPage(currentValue)
-                }
-                Item {
-                    id: narrowSearch
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: search.implicitHeight
-                }
-            }
+        SettingsScroll {
+            id: settingsScroll
+            objectName: "scroll"
+            visible: win.page === "settings"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
 
-            Loader {
-                objectName: "systemPage"
-                active: win.page === "system"
-                visible: active
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                sourceComponent: SystemPanel { backend: win.backend }
-            }
+            Item {
+                width: settingsScroll.availableWidth
+                implicitHeight: settingsContent.implicitHeight + gutter * 2
+                readonly property int gutter: width >= Tones.contentMinWidth + Tones.contentPadding * 2
+                    ? Tones.contentPadding : Tones.contentPaddingCompact
 
-            SettingsScroll {
-                id: settingsScroll
-                objectName: "scroll"
-                visible: win.page === "settings"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+                ColumnLayout {
+                    id: settingsContent
+                    objectName: "settingsContent"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: parent.gutter
+                    width: Math.min(Tones.contentMaxWidth, parent.width - parent.gutter * 2)
+                    spacing: Tones.space8
 
-                Item {
-                    width: settingsScroll.availableWidth
-                    implicitHeight: settingsContent.implicitHeight + gutter * 2
-                    readonly property int gutter: width >= Tones.contentMinWidth + Tones.contentPadding * 2
-                        ? Tones.contentPadding : Tones.contentPaddingCompact
-
-                    ColumnLayout {
-                        id: settingsContent
-                        objectName: "settingsContent"
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        y: parent.gutter
-                        width: Math.min(Tones.contentMaxWidth, parent.width - parent.gutter * 2)
-                        spacing: Tones.space8
-
-                        // Sin fundido al cambiar de página: la página nueva aparece entera de inmediato (el fundido
-                        // hacía que cada cambio pareciera tardar).
-                        SectionHeader {
+                    // Sin fundido al cambiar de página: la página nueva aparece entera de inmediato (el fundido
+                    // hacía que cada cambio pareciera tardar).
+                    SectionHeader {
+                        Layout.fillWidth: true
+                        title: win.searching ? (win.resultCount === 1 ? "1 result" : win.resultCount + " results")
+                            : win.groupLabel
+                        description: win.searching ? "Settings matching “" + search.text.trim() + "”, by page"
+                            : (catalog.descriptions[win.group] || "")
+                    }
+                    Repeater {
+                        id: groupsRepeater
+                        objectName: "fields"
+                        model: win.settingsSections
+                        delegate: SettingsGroup {
+                            id: card
+                            required property var modelData
                             Layout.fillWidth: true
-                            title: win.searching ? (win.resultCount === 1 ? "1 result" : win.resultCount + " results")
-                                : win.groupLabel
-                            description: win.searching ? "Settings matching “" + search.text.trim() + "”, by page"
-                                : (catalog.descriptions[win.group] || "")
-                        }
-                        Repeater {
-                            id: groupsRepeater
-                            objectName: "fields"
-                            model: win.settingsSections
-                            delegate: SettingsGroup {
-                                id: card
-                                required property var modelData
-                                Layout.fillWidth: true
-                                title: modelData.title
-                                Repeater {
-                                    model: card.modelData.keys
-                                    delegate: Loader {
-                                        id: field
-                                        required property string modelData
-                                        required property int index
-                                        Layout.fillWidth: true
-                                        Layout.minimumWidth: 0
-                                        readonly property bool hasNext: index + 1 < card.modelData.keys.length
-                                        sourceComponent: modelData === "avatar" ? avatarComponent : fieldComponent
-                                        Component {
-                                            id: avatarComponent
-                                            AvatarRow { backend: win.backend; divider: field.hasNext }
-                                        }
-                                        Component {
-                                            id: fieldComponent
-                                            Field { backend: win.backend; key: field.modelData; divider: field.hasNext }
-                                        }
+                            title: modelData.title
+                            Repeater {
+                                model: card.modelData.keys
+                                delegate: Loader {
+                                    id: field
+                                    required property string modelData
+                                    required property int index
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    readonly property bool hasNext: index + 1 < card.modelData.keys.length
+                                    sourceComponent: modelData === "avatar" ? avatarComponent : fieldComponent
+                                    Component {
+                                        id: avatarComponent
+                                        AvatarRow { backend: win.backend; divider: field.hasNext }
+                                    }
+                                    Component {
+                                        id: fieldComponent
+                                        Field { backend: win.backend; key: field.modelData; divider: field.hasNext }
                                     }
                                 }
                             }
                         }
-                        Label {
-                            objectName: "noResults"
-                            visible: win.searching && win.resultCount === 0
-                            text: "Nothing matches “" + search.text.trim() + "”. Try a shorter word, or clear the search "
-                                + "to browse the pages."
-                            color: Tones.textSecondary
-                            wrapMode: Text.Wrap
-                            Layout.fillWidth: true
-                        }
+                    }
+                    Label {
+                        objectName: "noResults"
+                        visible: win.searching && win.resultCount === 0
+                        text: "Nothing matches “" + search.text.trim() + "”. Try a shorter word, or clear the search "
+                            + "to browse the pages."
+                        color: Tones.textSecondary
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
                     }
                 }
             }
         }
+    }
 
-        Preview {
-            id: preview
-            objectName: "preview"
-            backend: win.backend
-            visible: win.previewVisible
-            canExpand: win.dockPreview
-            expanded: win.previewExpanded
-            onToggleExpanded: win.previewExpanded = !win.previewExpanded
-            Layout.fillHeight: true
-            Layout.fillWidth: win.previewExpanded
-            Layout.preferredWidth: win.previewWidth
-            Layout.minimumWidth: win.previewExpanded ? 0 : Tones.previewMinWidth
-
-            opacity: visible ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Tones.previewDuration; easing.type: Tones.easing } }
+    Preview {
+        id: preview
+        objectName: "preview"
+        backend: win.backend
+        z: 2
+        visible: win.previewFlow > 0.001
+        canExpand: win.dockPreview
+        expanded: win.previewExpanded
+        onToggleExpanded: win.previewExpanded = !win.previewExpanded
+        width: {
+            const room = parent.width - win.sidebarEdge;
+            const docked = Math.min(room, win.previewWidth);
+            return docked + (room - docked) * win.previewSpread;
         }
+        height: parent.height
+        x: parent.width - width * win.previewFlow
+        opacity: 1 - win.flood
     }
 
     footer: Pane {
@@ -553,48 +656,18 @@ ApplicationWindow {
         bottomPadding: visible ? Tones.space1 : 0
         leftPadding: Tones.space4
         rightPadding: Tones.space3
-        background: Rectangle {
-            implicitHeight: Tones.footerHeight
-            color: Tones.chromeBackground
-            Rectangle { width: parent.width; height: Tones.stroke; color: Tones.borderSubtle }
-        }
+        z: 3
+        opacity: 1 - win.flood
+        background: Item { implicitHeight: Tones.footerHeight }
 
         contentItem: ColumnLayout {
             spacing: 0
-            RowLayout {
-                visible: message.text !== ""
-                spacing: Tones.space2
-                Layout.topMargin: Tones.space1
-                SettingsIcon {
-                    name: message.isError ? "alert" : "check"
-                    color: message.isError ? Tones.error : Tones.textSecondary
-                    Layout.alignment: Qt.AlignTop
-                    Layout.topMargin: Math.max(0, (messageMetrics.height - height) / 2)
-                }
-                FontMetrics { id: messageMetrics; font: message.font }
-                Label {
-                    id: message
-                    objectName: "message"
-                    readonly property bool isError: win.backend.error.length > 0
-                    text: isError ? win.backend.error : win.backend.notice
-                    color: isError ? Tones.error : Tones.textPrimary
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 3
-                    elide: Text.ElideRight
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Accessible.role: Accessible.AlertMessage
-                    ToolTip.visible: messageHover.hovered && truncated
-                    ToolTip.text: text
-                    HoverHandler { id: messageHover }
-                }
-                ActionButton {
-                    objectName: "dismiss"
-                    glyph: "close"
-                    flat: true
-                    Accessible.name: "Dismiss message"
-                    onClicked: win.backend.dismiss()
-                }
+            FooterMessage {
+                objectName: "message"
+                text: win.backend.error || win.backend.notice
+                isError: win.backend.error.length > 0
+                Layout.fillWidth: true
+                onDismissed: win.backend.dismiss()
             }
             // Una fila; si no caben el estado y las dos acciones, dos (las acciones debajo, a la derecha).
             GridLayout {

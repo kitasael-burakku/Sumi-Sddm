@@ -14,6 +14,7 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtQml import QQmlApplicationEngine
     from PySide6.QtQuickControls2 import QQuickStyle
 
+    from .audio import AudioFeed
     from .backend import Backend
 
     argv = sys.argv if argv is None else argv
@@ -31,21 +32,26 @@ def main(argv: list[str] | None = None) -> int:
     app.setWindowIcon(icon)
 
     backend = Backend()
+    music = AudioFeed()
     engine = QQmlApplicationEngine()
     engine.setInitialProperties({
         "backend": backend,
+        "music": music,
         "reduceMotion": os.environ.get("SUMI_SETTINGS_REDUCE_MOTION") == "1",
     })
     engine.load(QUrl.fromLocalFile(str(HERE / "Main.qml")))
     if not engine.rootObjects():
         return 1
 
+    app.aboutToQuit.connect(music.shutdown)
     app.aboutToQuit.connect(backend.shutdown)
+    music.watch(engine.rootObjects()[0])
     backend.load()
     code = app.exec()
     # La ventana antes que el backend: al revés, sus enlaces se reevalúan con `backend` ya nulo y QML avisa
     # («Cannot read property … of null»). Python no garantiza en qué orden suelta las variables locales.
     del engine
+    del music
     del backend
     return code
 

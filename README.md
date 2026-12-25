@@ -36,7 +36,8 @@ Lo rodean unas ondas lentas que se avivan al escribir y se tiñen si la contrase
 - Opcional: `qt6-imageformats`, para wallpapers en WebP.
 - Opcional: `qt6-virtualkeyboard`, para el teclado en pantalla (ver [Teclado](#teclado)).
 - Opcional: `accountsservice`, para cambiar tu avatar de inicio con `sumi-sddm avatar`.
-- Opcional: `sumi-sddm-editor`, la ventana de ajustes basada en PySide6. `qt6-svg` permite mostrar su icono en la ventana.
+- Opcional: `sumi-sddm-editor`, la ventana de ajustes basada en PySide6. `qt6-svg` permite mostrar su icono en la ventana
+  y `cava`, que se mueva con la música.
 
 El paquete está pensado para **Arch Linux y derivadas** (CachyOS, EndeavourOS…). Si usas otra distribución,
 mira [Otras distribuciones](#otras-distribuciones).
@@ -142,6 +143,13 @@ búsqueda, vista previa al momento, selector de tipografías (marca las que el g
 una página **Login screen** para aplicar, activar o volver al tema anterior; cada una de esas tres pide la
 contraseña de un administrador. Sigue el tema claro u oscuro del sistema, se usa entera con el teclado y no
 corre nunca como root: todo lo hace la orden `sumi-sddm`.
+
+La cabecera, la barra lateral, el pie y la vista previa son un solo cuerpo líquido: se funden donde se tocan, y todo
+lo que entra sale igual, con el mismo movimiento al revés (también la ventana al abrirse y cerrarse). Con `cava`
+instalado, el borde de ese líquido **se mueve con la música** que suena; el botón de la nota, en la cabecera, lo apaga
+o lo enciende. `cava` escucha la salida de audio, no el micrófono, no se graba nada y sólo corre con la ventana a la
+vista. Sin `cava` o con el movimiento reducido, el borde se queda quieto. Es cosa de esta ventana: la pantalla de
+inicio de sesión no reacciona a la música.
 
 La barra lateral aparece desde 780 px lógicos. En ventanas más estrechas puedes cambiar de sección con el
 selector junto a la búsqueda. Desde 1180 px lógicos, la vista previa se acopla a la derecha y se puede
